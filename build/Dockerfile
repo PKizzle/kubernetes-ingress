@@ -51,9 +51,6 @@ ARG TARGETVARIANT
 ENV GOOS=${TARGETOS}
 ENV GOARCH=${TARGETARCH}
 ENV CGO_ENABLED=0
-# GOBIN keeps `go install` from placing a cross-compiled binary in
-# $GOPATH/bin/$GOOS_$GOARCH, where the COPY below would not find it.
-ENV GOBIN=/go/bin
 
 RUN apk --no-cache add git openssh
 
@@ -61,7 +58,11 @@ COPY /go.mod /src/go.mod
 COPY /go.sum /src/go.sum
 RUN cd /src && go mod download
 
-RUN go install -trimpath -ldflags="-s" github.com/haproxytech/gopherd@v${GOPHERD_VERSION}
+# A cross-compiled `go install` lands in $GOPATH/bin/$GOOS_$GOARCH rather than
+# $GOPATH/bin, and Go refuses the call outright when GOBIN is set, so resolve
+# the binary after the fact instead of pinning its directory.
+RUN go install -trimpath -ldflags="-s" github.com/haproxytech/gopherd@v${GOPHERD_VERSION} && \
+    install -D "$(find /go/bin -type f -name gopherd | head -1)" /out/gopherd
 
 COPY / /src
 
@@ -78,7 +79,7 @@ FROM haproxytech/haproxy-alpine:${HAPROXY_VERSION}
 COPY /fs /
 COPY --from=builder-c /src/libblock_secrets.so /usr/local/lib/libblock_secrets.so
 COPY --from=builder-c /src/haproxy_wrapper /usr/local/sbin/haproxy_wrapper
-COPY --from=builder /go/bin/gopherd /usr/local/sbin/gopherd
+COPY --from=builder /out/gopherd /usr/local/sbin/gopherd
 
 RUN apk --no-cache add socat openssl util-linux htop tzdata curl libcap && \
     rm -f /usr/local/bin/dataplaneapi /usr/bin/dataplaneapi /etc/haproxy/dataplaneapi.yml && \
