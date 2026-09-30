@@ -17,7 +17,9 @@ package gateway
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"net"
+	"slices"
+	"strconv"
 
 	"github.com/haproxytech/client-native/v6/models"
 	"github.com/haproxytech/kubernetes-ingress/pkg/controller/constants"
@@ -228,7 +230,7 @@ func (gm GatewayManagerImpl) manageTCPRoutes() {
 		if len(rbl.P2) == 0 {
 			continue
 		}
-		sort.SliceStable(rbl.P2, rbl.P2.Less)
+		slices.SortStableFunc(rbl.P2, store.CompareTCPRoutes)
 		logger.Error(gm.addRouteToListener(fontendName, rbl.P2[0], rbl.P1))
 	}
 }
@@ -435,7 +437,7 @@ func (gm GatewayManagerImpl) addServersToRoute(route store.TCPRoute) (reload boo
 			}
 			if port, found := endpoints.Ports[*portName]; found {
 				for address, portNum := range port.Addresses {
-					servers = append(servers, fmt.Sprintf("%s:%d", address, portNum))
+					servers = append(servers, net.JoinHostPort(address, strconv.FormatInt(portNum, 10)))
 					err = gm.haproxyClient.BackendServerCreate(backendName, models.Server{
 						Address:      address,
 						Port:         &portNum,

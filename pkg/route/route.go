@@ -160,11 +160,12 @@ func AddCustomRoute(route Route, routeACLAnn string, api api.HAProxyClient) erro
 	routeCond = fmt.Sprintf("%s { %s } ", routeCond, routeACLAnn)
 
 	for _, frontend := range []string{FrontendHTTP, FrontendHTTPS} {
-		if err := api.BackendSwitchingRuleCreate(0, frontend, models.BackendSwitchingRule{
+		rule := models.BackendSwitchingRule{
 			Cond:     "if",
 			CondTest: routeCond,
 			Name:     route.BackendName,
-		}); err != nil {
+		}
+		if err := api.BackendSwitchingRuleCreate(0, frontend, rule); err != nil {
 			return err
 		}
 	}
@@ -178,9 +179,10 @@ func CustomRoutesReset(api api.HAProxyClient) error {
 		if err := api.BackendSwitchingRuleDeleteAll(frontend); err != nil {
 			return err
 		}
-		if err := api.BackendSwitchingRuleCreate(0, frontend, models.BackendSwitchingRule{
+		rule := models.BackendSwitchingRule{
 			Name: "%[var(txn.path_match),field(1,.)]",
-		}); err != nil {
+		}
+		if err := api.BackendSwitchingRuleCreate(0, frontend, rule); err != nil {
 			return fmt.Errorf("unable to create main backendSwitching rule !!: %w", err)
 		}
 	}

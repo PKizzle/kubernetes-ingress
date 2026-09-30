@@ -15,7 +15,6 @@
 package service
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 
@@ -39,7 +38,6 @@ import (
 	"github.com/haproxytech/kubernetes-ingress/pkg/rules/httprequests"
 	"github.com/haproxytech/kubernetes-ingress/pkg/rules/httpresponses"
 	logtargets "github.com/haproxytech/kubernetes-ingress/pkg/rules/log_targets"
-	"github.com/haproxytech/kubernetes-ingress/pkg/rules/serverswitching"
 	"github.com/haproxytech/kubernetes-ingress/pkg/rules/stick"
 	tcprequestrules "github.com/haproxytech/kubernetes-ingress/pkg/rules/tcp_request_rules"
 	"github.com/haproxytech/kubernetes-ingress/pkg/rules/tcpchecks"
@@ -178,8 +176,7 @@ func (s *Service) HandleBackend(storeK8s store.K8s, client api.HAProxyClient, a 
 	httpresponses.PopulateBackend(client, newBackend.BackendBase.Name, newBackend.HTTPResponseRuleList)
 	// HTTP after responses
 	httpafterresponses.PopulateBackend(client, newBackend.BackendBase.Name, newBackend.HTTPAfterResponseRuleList)
-	// Server switching
-	serverswitching.PopulateBackend(client, newBackend.BackendBase.Name, newBackend.ServerSwitchingRuleList)
+	// Server switching rules are dropped at CR ingestion: server names are hashes.
 	// Stick rules
 	stick.PopulateBackend(client, newBackend.BackendBase.Name, newBackend.StickRuleList)
 	// TCP requests
@@ -214,36 +211,7 @@ func (s *Service) HandleBackend(storeK8s store.K8s, client api.HAProxyClient, a 
 	backendCfgSnippetHandler.SetService(s.resource)
 	logger.Error(backendCfgSnippetHandler.Process(storeK8s, s.annotations...))
 
-	s.handleBackendReload(client, newBackend.BackendBase.Name, diff, created)
-	return nil
-}
-
-func (s *Service) handleBackendReload(client api.HAProxyClient, backendName string, diff map[string][]interface{}, created bool) {
-	if len(diff) == 0 && !created {
-		return
-	}
-	if created && !s.hasRuntimeBackendBlockingAnnotations() {
-		if err := client.RuntimeBackendCreate(backendName); err == nil {
-			return
-		} else if !errors.Is(err, api.ErrRuntimeDynamicNotAvailable) && !errors.Is(err, api.ErrRuntimeBackendNotEligible) {
-			logger.Warningf("Service '%s/%s': runtime backend creation for '%s' failed, falling back to reload: %s", s.resource.Namespace, s.resource.Name, backendName, err)
-		} else {
-			logger.Debugf("Service '%s/%s': backend '%s' not managed dynamically: %s", s.resource.Namespace, s.resource.Name, backendName, err)
-		}
-	}
-	instance.ReloadIf(true, "Service '%s/%s': backend '%s' upserted: %v", s.resource.Namespace, s.resource.Name, backendName, diff)
-}
-
-func (s *Service) hasRuntimeBackendBlockingAnnotations() bool {
-	for _, ann := range s.annotations {
-		if ann == nil {
-			continue
-		}
-		if ann["route-acl"] != "" || ann["backend-config-snippet"] != "" {
-			return true
-		}
-	}
-	return false
+	return err
 }
 
 func isServersToEdit(oldBackend models.Backend, newBackend models.Backend) bool {

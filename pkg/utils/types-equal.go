@@ -14,7 +14,11 @@
 
 package utils
 
-import "github.com/haproxytech/go-method-gen/pkg/eqdiff"
+import (
+	"reflect"
+
+	"github.com/haproxytech/go-method-gen/pkg/eqdiff"
+)
 
 type Equalizer[T any] interface {
 	Equal(t T, opt ...eqdiff.GoMethodGenOptions) bool
@@ -54,6 +58,15 @@ func EqualPointers[P Literal](a, b *P) bool {
 
 func EqualPointersEqualizer[P Equalizer[P]](a, b *P, opt ...eqdiff.GoMethodGenOptions) bool {
 	return (a == nil && b == nil) || ((a != nil && b != nil) && (*a).Equal(*b, opt...))
+}
+
+// NilIfZero returns nil if p is nil or points to a zero value,
+// so that empty struct pointers diff as nil against configs that omit them.
+func NilIfZero[T any](p *T) *T {
+	if p == nil || reflect.ValueOf(*p).IsZero() {
+		return nil
+	}
+	return p
 }
 
 func EqualMap[T, V Literal](mapA, mapB map[T]V) bool {

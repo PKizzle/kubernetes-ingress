@@ -12,3 +12,4 @@ pkg/protection/libblock_secrets.so
 pkg/protection/haproxy_wrapper
 *.DS_Store
 vendor
+generated-e2e.yml

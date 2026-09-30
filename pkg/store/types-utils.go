@@ -1,15 +1,17 @@
 package store
 
 import (
-	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 )
 
 func (gw *Gateway) IsValid() error {
 	if len(gw.Listeners) == 0 {
 		return fmt.Errorf("Gateway '%s/%s' has no listeners", gw.Namespace, gw.Name)
 	}
-	var errs []error
+	err := utils.Errors{}
 	combinations := map[string]struct{}{}
 	for _, listener := range gw.Listeners {
 		hostname := ""
@@ -18,18 +20,17 @@ func (gw *Gateway) IsValid() error {
 		}
 		key := fmt.Sprintf("%s/%d/%s", hostname, listener.Port, listener.Protocol)
 		if _, found := combinations[key]; found {
-			errs = append(errs, fmt.Errorf("duplicate combination hostname/port/protocol '%s' in listeners from gateway '%s/%s", key, gw.Namespace, gw.Name))
+			err.Add(fmt.Errorf("duplicate combination hostname/port/protocol '%s' in listeners from gateway '%s/%s", key, gw.Namespace, gw.Name))
 		}
 		combinations[key] = struct{}{}
 	}
-	return errors.Join(errs...)
+	return err.Result()
 }
 
-func (tcproutes TCPRoutes) Less(i, j int) bool {
-	tcprouteI := tcproutes[i]
-	tcprouteJ := tcproutes[j]
-	if !tcprouteI.CreationTime.Equal(tcprouteJ.CreationTime) {
-		return tcprouteI.CreationTime.Before(tcprouteJ.CreationTime)
+// CompareTCPRoutes orders routes by creation time, then by namespaced name.
+func CompareTCPRoutes(a, b TCPRoute) int {
+	if c := a.CreationTime.Compare(b.CreationTime); c != 0 {
+		return c
 	}
-	return tcprouteI.Namespace+tcprouteI.Name < tcprouteJ.Namespace+tcprouteJ.Name
+	return strings.Compare(a.Namespace+a.Name, b.Namespace+b.Name)
 }

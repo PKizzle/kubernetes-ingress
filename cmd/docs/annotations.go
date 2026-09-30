@@ -17,10 +17,10 @@ package main
 import (
 	"fmt"
 	"log"
-	"sort"
+	"slices"
 	"strings"
 
-	"github.com/google/renameio"
+	"github.com/google/renameio/v2"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -152,7 +152,7 @@ func (c *Conf) generateReadmeAnnotations() {
 	for group := range groups {
 		sortedGroups = append(sortedGroups, group)
 	}
-	sort.Strings(sortedGroups)
+	slices.Sort(sortedGroups)
 	caser := cases.Title(language.Und)
 	for _, group := range sortedGroups {
 		buff.WriteString(fmt.Sprintf("#### %s\n\n", strings.ReplaceAll(caser.String(group), "-", " ")))
@@ -186,6 +186,7 @@ func (c *Conf) generateReadmeAnnotations() {
 			}
 			buff.WriteString("\n")
 			selectExamples(ann, &buff)
+			writeRelatedDocs(ann.RelatedDocs, &buff)
 		}
 		if haveGroupData && groupData.Footer != "" {
 			buff.WriteString(groupData.Footer)

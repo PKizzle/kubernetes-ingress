@@ -223,8 +223,11 @@ func applyFrontendOverride(namespace string, fe *models.Frontend) {
 	fe.Mode = "tcp"
 	// Add a "tcp-" prefix
 	fe.Name = cfgFrontendName(namespace, *fe)
-	// Explicitly reference defaults section to to avoid mixed implicit/explicit defaults error
-	fe.From = constants.DefaultsSectionName
+	// Reference a defaults section explicitly to avoid the mixed implicit/explicit
+	// defaults error. A frontend that already names one keeps its own.
+	if fe.From == "" {
+		fe.From = constants.DefaultsSectionName
+	}
 	// LogFormat
 	format := strings.TrimSpace(fe.LogFormat)
 	if format != "" {

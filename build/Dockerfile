@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM haproxytech/haproxy-alpine:3.5-dev5 AS builder-c
+ARG GOPHERD_VERSION=1.3.0
+ARG HAPROXY_VERSION=3.5-dev7
+
+FROM haproxytech/haproxy-alpine:${HAPROXY_VERSION} AS builder-c
 RUN apk add --no-cache build-base gcc musl-dev
 WORKDIR /src
 
@@ -36,84 +39,58 @@ RUN gcc -O3 -std=c11 -pipe \
     -fPIE -pie -s \
     -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,--as-needed \
     -o haproxy_wrapper haproxy_wrapper.c
-FROM --platform=${BUILDPLATFORM} golang:1.26-alpine AS builder
-ENV GOTOOLCHAIN=auto
-RUN apk --no-cache add git openssh
 
+# The Go stage runs natively on the build host and cross-compiles: GOOS/GOARCH come
+# from the target platform, so a multi-arch build does not go through emulation.
+FROM --platform=${BUILDPLATFORM} golang:1.27-alpine AS builder
+ENV GOTOOLCHAIN=auto
+ARG GOPHERD_VERSION
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
-
-ARG GOOS=$TARGETOS
-ARG GOARCH=$TARGETARCH
-
-WORKDIR /go/src/github.com/haproxytech/kubernetes-ingress
-
-RUN apk update && \
-    apk --no-cache add git bash
-
-RUN --mount=type=bind,target=/go/src/github.com/haproxytech/kubernetes-ingress/go.mod,src=./go.mod \
-    --mount=type=bind,target=/go/src/github.com/haproxytech/kubernetes-ingress/go.sum,src=./go.sum \
-    --mount=type=cache,target=/go/pkg/mod \
-    go mod download
-
+ENV GOOS=${TARGETOS}
+ENV GOARCH=${TARGETARCH}
 ENV CGO_ENABLED=0
-COPY . .
-RUN --mount=type=cache,sharing=locked,target=/go/pkg/mod \
-    --mount=type=cache,id=go-build-$TARGETARCH$TARGETVARIANT,sharing=locked,target=/root/.cache/go-build \
-    mkdir -p /var/run/vars && \
-    ./crs/code-generator.sh && \
+# GOBIN keeps `go install` from placing a cross-compiled binary in
+# $GOPATH/bin/$GOOS_$GOARCH, where the COPY below would not find it.
+ENV GOBIN=/go/bin
+
+RUN apk --no-cache add git openssh
+
+COPY /go.mod /src/go.mod
+COPY /go.sum /src/go.sum
+RUN cd /src && go mod download
+
+RUN go install -trimpath -ldflags="-s" github.com/haproxytech/gopherd@v${GOPHERD_VERSION}
+
+COPY / /src
+
+RUN mkdir -p /var/run/vars && \
+    cd /src && \
     git describe --abbrev=0 --tags > /var/run/vars/GIT_LAST_TAG || echo "dev" > /var/run/vars/GIT_LAST_TAG && \
     GOARM="${TARGETVARIANT#v}" go build \
-        -ldflags "-X github.com/haproxytech/kubernetes-ingress/pkg/version.GitTag=$(cat /var/run/vars/GIT_LAST_TAG)" \
-        -o /go/haproxy-ingress-controller .
+        -trimpath \
+        -ldflags "-s -X github.com/haproxytech/kubernetes-ingress/pkg/version.GitTag=$(cat /var/run/vars/GIT_LAST_TAG)" \
+        -o fs/haproxy-ingress-controller .
 
-FROM haproxytech/haproxy-alpine:3.5-dev5
-
-ARG TARGETPLATFORM
-
-ARG S6_OVERLAY_VERSION=3.2.2.0
-ENV S6_OVERLAY_VERSION=$S6_OVERLAY_VERSION
-ENV S6_READ_ONLY_ROOT=1
-ENV S6_USER=haproxy
-ENV S6_GROUP=haproxy
+FROM haproxytech/haproxy-alpine:${HAPROXY_VERSION}
 
 COPY /fs /
 COPY --from=builder-c /src/libblock_secrets.so /usr/local/lib/libblock_secrets.so
 COPY --from=builder-c /src/haproxy_wrapper /usr/local/sbin/haproxy_wrapper
+COPY --from=builder /go/bin/gopherd /usr/local/sbin/gopherd
 
-RUN apk update && \
-    apk --no-cache add socat openssl util-linux htop tzdata curl libcap bash && \
+RUN apk --no-cache add socat openssl util-linux htop tzdata curl libcap && \
     rm -f /usr/local/bin/dataplaneapi /usr/bin/dataplaneapi /etc/haproxy/dataplaneapi.yml && \
     rm -f /usr/local/bin/dataplaneapi-v2 /usr/bin/dataplaneapi-v2 && \
-    chown -R "${S6_USER}:${S6_GROUP}" /usr/local/etc/haproxy /run /var && \
+    chown -R "haproxy:haproxy" /usr/local/etc/haproxy /run /var && \
     chmod -R ug+rwx /usr/local/etc/haproxy /run /var && \
+    chmod 644 /etc/gopherd/gopherd.yml && \
     chmod u+rx /usr/local/sbin/haproxy_wrapper && \
-    setcap 'cap_net_bind_service=+ep' /usr/local/sbin/haproxy_wrapper && \
-    case "${TARGETPLATFORM}" in \
-        "linux/arm64")      S6_ARCH=aarch64      ;; \
-        "linux/amd64")      S6_ARCH=x86_64       ;; \
-        "linux/arm/v6")     S6_ARCH=arm          ;; \
-        "linux/arm/v7")     S6_ARCH=armhf        ;; \
-        "linux/ppc64")      S6_ARCH=powerpc64    ;; \
-        "linux/ppc64le")    S6_ARCH=powerpc64le  ;; \
-        "linux/486")        S6_ARCH=i486         ;; \
-        "linux/686")        S6_ARCH=i686         ;; \
-        *) echo "ARG TARGETPLATFORM undeclared" >&2 && exit 1 ;; \
-    esac && \
-    curl -sS -L -o /tmp/s6-overlay-scripts.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" && \
-    tar -C / -Jxpf /tmp/s6-overlay-scripts.tar.xz && \
-    curl -sS -L -o /tmp/s6-overlay-binaries.tar.xz "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" && \
-    tar -C / -Jxpf /tmp/s6-overlay-binaries.tar.xz && \
-    rm -f /tmp/s6-overlay-scripts.tar.xz /tmp/s6-overlay-binaries.tar.xz && \
-    chown -R "${S6_USER}:${S6_GROUP}" /init /etc/s6-overlay && \
-    chmod u+x /init /etc/s6-overlay/scripts/* && \
-    rm -rf /var/lib/pebble
+    setcap 'cap_net_bind_service=+ep' /usr/local/sbin/haproxy_wrapper
 
-COPY --from=builder /go/haproxy-ingress-controller .
+COPY --from=builder /src/fs/haproxy-ingress-controller .
 
-USER haproxy
+STOPSIGNAL SIGTERM
 
-VOLUME [ "/run" ]
-
-ENTRYPOINT ["/start.sh"]
+ENTRYPOINT ["/usr/local/sbin/gopherd"]

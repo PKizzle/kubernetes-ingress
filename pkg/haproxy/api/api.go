@@ -16,8 +16,8 @@ import (
 	"github.com/haproxytech/client-native/v6/runtime"
 	runtimeoptions "github.com/haproxytech/client-native/v6/runtime/options"
 
-	"github.com/haproxytech/kubernetes-ingress/pkg/controller/constants"
 	"github.com/haproxytech/kubernetes-ingress/pkg/haproxy/instance"
+	rutracker "github.com/haproxytech/kubernetes-ingress/pkg/runtime-update-tracker"
 	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 )
@@ -51,6 +51,7 @@ type HAProxyClient interface { //nolint:interfacebloat
 	BackendServerDeleteAll(backendName string) error
 	BackendServerCreate(backendName string, data models.Server) error
 	BackendServerCreateOrUpdate(backendName string, data models.Server) error
+	BackendServerRuntimeCreate(backend *models.Backend, data models.Server, sectionDefaults *models.DefaultServer) error
 	BackendServerEdit(backendName string, data models.Server) error
 	BackendServerDelete(backendName string, serverName string) error
 	BackendServerGet(serverName, backendNa string) (*models.Server, error)
@@ -69,8 +70,8 @@ type HAProxyClient interface { //nolint:interfacebloat
 	FrontendsGet() (models.Frontends, error)
 	FrontendGet(frontendName string) (models.Frontend, error)
 	FrontendEdit(frontend models.FrontendBase) error
-	FrontendEnableSSLOffload(frontendName string, certDir string, alpn string, strictSNI bool, generateCertificatesSigner string) error
-	FrontendDisableSSLOffload(frontendName string) error
+	FrontendEnableSSLOffload(frontendName string, certDir string, alpn string, strictSNI bool, generateCertificatesSigner string) (err error)
+	FrontendDisableSSLOffload(frontendName string) (err error)
 	FrontendSSLOffloadEnabled(frontendName string) bool
 	UploadFrontends() error
 	FrontendStructured
@@ -85,7 +86,6 @@ type HAProxyClient interface { //nolint:interfacebloat
 	HTTPRequestRule
 	HTTPResponseRule
 	HTTPAfterResponseRule
-	ServerSwitchingRule
 	StickRule
 	TCPResponseRule
 	HTTPCheck
@@ -96,13 +96,6 @@ type HAProxyClient interface { //nolint:interfacebloat
 	PeerEntryDelete(peerSection string, name string) error
 	PeerEntryEdit(peerSection string, peer models.PeerEntry) error
 	PeerEntryCreateOrEdit(peerSection string, peer models.PeerEntry) error
-	RuntimeCapabilities() RuntimeCapabilities
-	RuntimeBackendCreate(backendName string) error
-	RuntimeBackendPublish(backendName string) error
-	RuntimeBackendUnpublish(backendName string) error
-	RuntimeBackendDelete(backendName string) error
-	RuntimeServerAdd(backendName string, server models.Server, defaultServer *models.DefaultServer) error
-	RuntimeServerDrainAndDelete(backendName, serverName string) error
 	SetMapContent(mapFile string, payload []string) error
 	SetServerAddrAndState([]RuntimeServerData) error
 	SetAuxCfgFile(auxCfgFile string)
@@ -199,13 +192,13 @@ type Bind interface {
 type Filter interface {
 	FilterCreate(id int64, parentType, parentName string, rule models.Filter) error
 	FiltersGet(parentType, parentName string) (models.Filters, error)
-	FilterDeleteAll(parentType, parentName string) error
+	FilterDeleteAll(parentType, parentName string) (err error)
 	FiltersReplace(parentType, parentName string, rules models.Filters) error
 }
 
 type Capture interface {
 	CaptureCreate(id int64, frontend string, rule models.Capture) error
-	CaptureDeleteAll(frontend string) error
+	CaptureDeleteAll(frontend string) (err error)
 	CapturesGet(frontend string) (models.Captures, error)
 	CapturesReplace(frontend string, rules models.Captures) error
 }
@@ -213,14 +206,14 @@ type Capture interface {
 type LogTarget interface {
 	LogTargetCreate(id int64, parentType, parentName string, rule models.LogTarget) error
 	LogTargetsGet(parentType, parentName string) (models.LogTargets, error)
-	LogTargetDeleteAll(parentType, parentName string) error
+	LogTargetDeleteAll(parentType, parentName string) (err error)
 	LogTargetsReplace(parentType, parentName string, rules models.LogTargets) error
 }
 
 type TCPRequestRule interface {
 	TCPRequestRuleCreate(id int64, parentType, parentName string, rule models.TCPRequestRule) error
 	TCPRequestRulesGet(parentType, parentName string) (models.TCPRequestRules, error)
-	TCPRequestRuleDeleteAll(parentType, parentName string) error
+	TCPRequestRuleDeleteAll(parentType, parentName string) (err error)
 	TCPRequestRulesReplace(parentType, parentName string, rules models.TCPRequestRules) error
 	FrontendTCPRequestRuleCreate(id int64, frontend string, rule models.TCPRequestRule, ingressACL string) error
 }
@@ -248,13 +241,6 @@ type HTTPAfterResponseRule interface {
 	HTTPAfterResponseRuleDeleteAll(parentType string, parentName string) error
 	HTTPAfterResponseRuleCreate(id int64, parentType string, parentName string, data *models.HTTPAfterResponseRule) error
 	HTTPAfterResponseRulesReplace(parentType, parentName string, rules models.HTTPAfterResponseRules) error
-}
-
-type ServerSwitchingRule interface {
-	ServerSwitchingRulesGet(backendName string) (models.ServerSwitchingRules, error)
-	ServerSwitchingRuleDeleteAll(backendName string) error
-	ServerSwitchingRuleCreate(id int64, backendName string, data *models.ServerSwitchingRule) error
-	ServerSwitchingRulesReplace(backendName string, rules models.ServerSwitchingRules) error
 }
 
 type StickRule interface {
@@ -304,22 +290,9 @@ type clientNative struct {
 	frontends                           map[string]*Frontend
 	previousBackends                    []byte
 	configurationHashAtTransactionStart string
-	runtimeCapabilities                 RuntimeCapabilities
-	runtimeCapabilitiesChecked          bool
-	dynamicBackendManagementDisabled    bool
-	runtimeCreatedBackends              map[string]struct{}
-	runtimeCreatedServers               map[string]map[string]struct{}
 }
 
-type Option func(*clientNative)
-
-func WithDynamicBackendManagementDisabled(disabled bool) Option {
-	return func(c *clientNative) {
-		c.dynamicBackendManagementDisabled = disabled
-	}
-}
-
-func New(transactionDir, configFile, programPath, runtimeSocket string, opts ...Option) (client HAProxyClient, err error) { //nolint:ireturn
+func New(transactionDir, configFile, programPath, runtimeSocket string) (client HAProxyClient, err error) { //nolint:ireturn
 	var runtimeClient runtime.Runtime
 	if runtimeSocket != "" {
 		runtimeClient, err = runtime.New(context.Background(), runtimeoptions.Socket(runtimeSocket), runtimeoptions.DoNotCheckRuntimeOnInit)
@@ -352,14 +325,9 @@ func New(transactionDir, configFile, programPath, runtimeSocket string, opts ...
 	}
 
 	cn := clientNative{
-		nativeAPI:              cnHAProxyClient,
-		backends:               make(map[string]Backend),
-		frontends:              make(map[string]*Frontend),
-		runtimeCreatedBackends: make(map[string]struct{}),
-		runtimeCreatedServers:  make(map[string]map[string]struct{}),
-	}
-	for _, opt := range opts {
-		opt(&cn)
+		nativeAPI: cnHAProxyClient,
+		backends:  make(map[string]Backend),
+		frontends: make(map[string]*Frontend),
 	}
 	return &cn, nil
 }
@@ -424,7 +392,6 @@ func (c *clientNative) APIFinalCommitTransaction() error {
 	if err != nil {
 		return err
 	}
-	defer c.resetRuntimeCreatedObjects()
 
 	var errs utils.Errors
 	// First we remove all backends ...
@@ -432,6 +399,7 @@ func (c *clientNative) APIFinalCommitTransaction() error {
 	for _, deletedBackend := range deletedBackends {
 		instance.Reload("backend '%s' deleted", deletedBackend)
 	}
+
 	// ... then we parse the backends to take decisions.
 	for backendName, backend := range c.backends {
 		errs.Add(c.processBackend(&backend.Backend, configuration))
@@ -441,7 +409,6 @@ func (c *clientNative) APIFinalCommitTransaction() error {
 		errs.AddErrors(c.processHTTPRequestRules(backendName, backend.HTTPRequestRuleList, configuration))
 		errs.AddErrors(c.processHTTPResponseRules(backendName, backend.HTTPResponseRuleList, configuration))
 		errs.AddErrors(c.processHTTPAfterResponseRules(backendName, backend.HTTPAfterResponseRuleList, configuration))
-		errs.AddErrors(c.processServerSwitchingRules(backendName, backend.ServerSwitchingRuleList, configuration))
 		errs.AddErrors(c.processStickRules(backendName, backend.StickRuleList, configuration))
 		errs.AddErrors(c.processTCPRequestRules(backendName, backend.TCPRequestRuleList, configuration))
 		errs.AddErrors(c.processTCPResponseRules(backendName, backend.TCPResponseRuleList, configuration))
@@ -452,6 +419,13 @@ func (c *clientNative) APIFinalCommitTransaction() error {
 		errs.AddErrors(c.processTCPChecks(backendName, backend.TCPCheckRuleList, configuration))
 		backend.Used = false
 		c.backends[backendName] = backend
+	}
+
+	// Delete all servers in MAINT
+	err = c.BackendServersDeleteAllInMaint()
+	if err != nil {
+		// Only logs error
+		logger.Error(err)
 	}
 
 	hash, err := c.computeConfigurationHash(configuration)
@@ -466,6 +440,7 @@ func (c *clientNative) APIFinalCommitTransaction() error {
 		return errs.Result()
 	}
 	_, err = configuration.CommitTransaction(c.activeTransaction)
+
 	logger.Error(errs.Result())
 	return err
 }
@@ -489,10 +464,6 @@ func (c *clientNative) SetAuxCfgFile(auxCfgFile string) {
 }
 
 func (c *clientNative) processBackend(backend *models.Backend, configuration configuration.Configuration) error {
-	// Explicitly reference defaults section to avoid mixed implicit/explicit defaults error
-	if backend.From == "" {
-		backend.From = constants.DefaultsSectionName
-	}
 	// Try to create the backend ...
 	errCreateBackend := configuration.CreateBackend(backend, c.activeTransaction, 0)
 	if errCreateBackend != nil {
@@ -509,13 +480,18 @@ func (c *clientNative) processServers(backendName string, configuration configur
 	for _, server := range servers {
 		errCreateServer := configuration.CreateServer("backend", backendName, server, c.activeTransaction, 0)
 		if errCreateServer != nil {
-			errs.Add(configuration.EditServer(server.Name, "backend", backendName, server, c.activeTransaction, 0))
-		} else if !c.runtimeServerCreated(backendName, server.Name) {
-			// Server has been created, a reload is required
-			// It covers the case where there was a failure, scaleHAProxySrvs has already been called in a previous loop
-			// but the sync failed (wrong config)
-			// When the config is fixed, servers will be created
-			instance.Reload("server '%s' created in backend '%s'", server.Name, backendName)
+			errEditServer := configuration.EditServer(server.Name, "backend", backendName, server, c.activeTransaction, 0)
+			if errEditServer != nil {
+				errs.Add(errEditServer)
+			}
+		} else {
+			// Skip the reload when the runtime already created this server.
+			tracker := rutracker.GetRuntimeUpdateTracker()
+			status := tracker.GlobalStatusForServer(backendName, server.Name)
+			if status == rutracker.StatusSuccess {
+				continue
+			}
+			instance.Reload("server '%s' created in backend '%s' . runtime status [%s]", server.Name, backendName, status)
 		}
 	}
 	return errs
@@ -556,12 +532,6 @@ func (c *clientNative) processHTTPResponseRules(backendName string, httpResponse
 func (c *clientNative) processHTTPAfterResponseRules(backendName string, rules models.HTTPAfterResponseRules, configuration configuration.Configuration) utils.Errors {
 	var errs utils.Errors
 	errs.Add(configuration.ReplaceHTTPAfterResponseRules("backend", backendName, rules, c.activeTransaction, 0))
-	return errs
-}
-
-func (c *clientNative) processServerSwitchingRules(backendName string, rules models.ServerSwitchingRules, configuration configuration.Configuration) utils.Errors {
-	var errs utils.Errors
-	errs.Add(configuration.ReplaceServerSwitchingRules(backendName, rules, c.activeTransaction, 0))
 	return errs
 }
 

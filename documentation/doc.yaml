@@ -8,7 +8,7 @@ image_arguments:
     version_min: "1.4"
     example: --configmap=default/my-configmap
   - argument: --job-check-crd
-    description: Special mode for controller that checks if the CRDs are installed and are on latest version. Note that this will not run ingress controller, it just checks if CRDs are OK and exits
+    description: Special mode for controller that installs missing CRDs and updates the existing ones to the latest version. Note that this will not run ingress controller, it just creates or updates the CRDs and then exits
     values:
       - this is boolean flag
     default: false
@@ -144,6 +144,17 @@ image_arguments:
       - this is boolean flag
     version_min: "1.8"
     example: --prometheus
+    related_docs:
+      - ./prometheus.md
+  - argument: --controller-port
+    description: Port to listen on for the controller data server which serves the prometheus and pprof endpoints. The endpoints are available at the /metrics and /debug/pprof paths. More details can be found in the prometheus documentation.
+    values:
+      - "A valid port in the range. Default: 6060"
+    default: 6060
+    version_min: "1.8"
+    example: --controller-port=6060
+    related_docs:
+      - ./prometheus.md
   - argument: --default-ssl-certificate
     description: The name of a TLS Secret that contains the certificate to use for SSL/TLS traffic. This can be overridden with the <code>ssl-certificate</code> setting.
     values:
@@ -154,7 +165,7 @@ image_arguments:
     description: A name to assign to the ingress controller so that Ingress objects can target it apart from other running ingress controllers.
     tip:
       - In kubernetes 1.18+, a new `IngressClass` resource can be referenced by Ingress objects to target an Ingress Controller.
-        More details can be found in the [IngressClass doc entry](./ingressclass.md).
+        More details can be found in the IngressClass documentation.
     values:
       - The name of the ingress class
     version_min: "1.4"
@@ -162,6 +173,8 @@ image_arguments:
     helm: |-
       helm install intranet haproxytech/kubernetes-ingress \
         --set controller.ingressClass=haproxy
+    related_docs:
+      - ./ingressclass.md
   - argument: --empty-ingress-class
     description: A flag to indicate the controller should process ingresses with empty ingress.class annotation.
     values:
@@ -181,6 +194,8 @@ image_arguments:
     helm: |-
       helm install intranet haproxytech/kubernetes-ingress \
         --set controller.gatewayControllerName=haproxy.org/gateway-controller
+    related_docs:
+      - ./gateway-api.md
   - argument: --namespace-blacklist
     description: Namespaces that the ingress controller should not monitor for changes to pods and services.
     values:
@@ -265,6 +280,44 @@ image_arguments:
     helm: |-
       helm install haproxy haproxytech/kubernetes-ingress \
         --set-string "controller.extraArgs={--https-bind-port=8443}"
+  - argument: --http-bind-thread
+    description: Sets the thread parameter of the HTTP frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+    values:
+      - A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+    version_min: "3.1"
+    example: --http-bind-thread=1-2
+  - argument: --https-bind-thread
+    description: Sets the thread parameter of the HTTPS frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+    values:
+      - A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+    version_min: "3.1"
+    example: --https-bind-thread=3-4
+  - argument: --stats-bind-port
+    description: Port to listen on for the stats page.
+    values:
+      - "A valid port in the range. Default: 1024"
+    default: 1024
+    version_min: "1.9"
+    example: --stats-bind-port=1024
+  - argument: --stats-bind-thread
+    description: Sets the thread parameter of the stats frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+    values:
+      - A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+    version_min: "3.1"
+    example: --stats-bind-thread=1-1
+  - argument: --healthz-bind-port
+    description: Port to listen on for the health probes endpoint of the controller, used by the readiness probe.
+    values:
+      - "A valid port in the range. Default: 1042"
+    default: 1042
+    version_min: "1.9"
+    example: --healthz-bind-port=1042
+  - argument: --healthz-bind-thread
+    description: Sets the thread parameter of the healthz frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+    values:
+      - A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+    version_min: "3.1"
+    example: --healthz-bind-thread=1-1
   - argument: --disable-http
     description: Disabling the HTTP frontend.
     values:
@@ -296,6 +349,13 @@ image_arguments:
       helm install haproxy haproxytech/kubernetes-ingress \
         --set-string "controller.extraArgs={--sync-period=60s}" \
         --set controller.startupProbe.initialDelaySeconds=80
+  - argument: --initial-sync-period
+    description: Sets the period to wait before the controller runs the first sync of the HAProxy configuration file after startup. Later syncs are performed at the --sync-period interval.
+    values:
+      - An integer with unit of time (1s = 1 second, 1m = 1 minute, 1h = 1 hour); Defaults to 0s (first sync executed as soon as caches are populated)
+    default: 0s
+    version_min: "3.1"
+    example: --initial-sync-period=30s
   - argument: --cache-resync-period
     description: Sets the default re-synchronization period at which the controller will re-apply the desired state.
     values:
@@ -349,6 +409,27 @@ image_arguments:
     external: true
     version_min: "1.5"
     example: --external --runtime-dir=/haproxy-ingress/run
+  - argument: --kubeconfig
+    description: Path to the kubeconfig file to use when running controller in [external mode](#--external), combined with -e. Defaults to the kubeconfig file in the user home directory.
+    values:
+      - Path to a kubeconfig file
+    external: true
+    version_min: "1.8"
+    example: --external --kubeconfig=/home/user/.kube/config
+  - argument: --version
+    description: Prints the version of the Ingress Controller and exits.
+    values:
+      - this is boolean flag
+    external: true
+    version_min: "1.8"
+    example: --version
+  - argument: --help
+    description: Prints the help message listing all the controller arguments and exits.
+    values:
+      - this is boolean flag
+    external: true
+    version_min: "1.8"
+    example: --help
   - argument: --disable-service-external-name
     description: Disable forwarding to ExternalName Services due to CVE-2021-25740
     values:
@@ -359,6 +440,45 @@ image_arguments:
     helm: |-
       helm install haproxy haproxytech/kubernetes-ingress \
         --set-string "controller.extraArgs={--disable-service-external-name}"
+  - argument: --localpeer-port
+    description: |-
+      Sets the port used by the HAProxy peers protocol to synchronize the rate limiting
+      stick tables between controller replicas. Each replica announces itself as a peer
+      on this port (pod IP and port), so rate limit counters are shared and a client is
+      rate limited globally even when its requests hit different replicas.
+      The port should be the same on all replicas and reachable between them, and it must
+      not be already used inside the pod.
+    values:
+      - "A valid port in the range. Default: 10000"
+    default: 10000
+    version_min: "1.9"
+    example: --localpeer-port=10000
+  - argument: --with-gopherd
+    description: Use gopherd as the process supervisor inside the pod, to start/stop/reload HAProxy and to restart the controller when it exits. More details in the gopherd documentation.
+    values:
+      - this is boolean flag
+    version_min: "3.0"
+    example: --with-gopherd
+    related_docs:
+      - ./gopherd.md
+  - argument: --with-pebble
+    description: "Deprecated, use --with-gopherd instead. Use pebble to start/stop/reload HAProxy. A deprecation warning is logged and support will be removed in a future release."
+    values:
+      - this is boolean flag
+    version_min: "1.11"
+    version_max: "3.2"
+    example: --with-pebble
+    related_docs:
+      - ./gopherd.md
+  - argument: --with-s6-overlay
+    description: "Deprecated, use --with-gopherd instead. Use s6 overlay to start/stop/reload HAProxy. A deprecation warning is logged and support will be removed in a future release."
+    values:
+      - this is boolean flag
+    version_min: "1.8"
+    version_max: "3.2"
+    example: --with-s6-overlay
+    related_docs:
+      - ./gopherd.md
   - argument: --channel-size
     description: |-
       Sets the size of controller buffers used to receive and send k8s events.
@@ -447,6 +567,30 @@ image_arguments:
     version_min: "3.2"
     values:
       - Boolean value, just need to declare the flag
+    related_docs:
+      - ./annotations-custom.md
+  - argument: --experimental
+    description: |-
+      Activates experimental features by providing a comma separated list of them.
+      Experimental features may change or be removed in a future release.
+      The only feature currently available is use-ingress-merge, which processes
+      ingresses by merging the annotations of the ingresses that reference the same
+      service, instead of handling each ingress separately.
+    values:
+      - Comma separated list of experimental features to activate
+    version_min: "3.2"
+    example: --experimental=use-ingress-merge
+  - argument: --custom-validation-rules
+    description: |-
+      References the ValidationRules custom resource that defines user defined custom
+      annotations with CEL validation. More details can be found in the
+      custom annotations documentation.
+    values:
+      - The name of the ValidationRules resource in namespace/name format
+    related_docs:
+      - ./annotations-custom.md
+    version_min: "3.2"
+    example: --custom-validation-rules=haproxy-controller/example-validationrules
 groups:
   config-snippet:
     header: |-
@@ -486,6 +630,14 @@ groups:
         - ecdsa.crt
         - dsa.key
         - dsa.crt
+  prometheus:
+    header: |-
+      - The prometheus endpoint is activated with the [--prometheus](controller.md#--prometheus) controller argument and listens on [--controller-port](controller.md#--controller-port).
+      - More details in the [prometheus documentation](./prometheus.md).
+  custom-resources:
+    header: |-
+      - These annotations reference a Custom Resource (CR) which holds a full HAProxy configuration section, validated by its CRD.
+      - More details in the [custom resources documentation](./custom-resources.md).
 annotations:
   - title: auth-type
     type: string
@@ -589,6 +741,24 @@ annotations:
       - ingress
     version_min: "1.11"
     example: [ 'deny-list: "192.168.1.0/24, 192.168.2.100"' ]
+  - title: abortonclose
+    type: bool
+    group: backend-checks
+    dependencies: ""
+    default: "false"
+    description:
+      - Enables the HAProxy `abortonclose` option on the corresponding backend. When a client closes its connection, HAProxy aborts the pending connection to the backend server instead of waiting for the server response.
+      - This frees backend capacity as soon as clients disconnect, at the cost of discarding responses that the server may still be sending.
+    tip: []
+    values:
+      - "true"
+      - "false"
+    applies_to:
+      - configmap
+      - ingress
+      - service
+    version_min: "1.5"
+    example: ['abortonclose: "true"']
   - title: check
     type: bool
     group: backend-checks
@@ -842,6 +1012,24 @@ annotations:
     version_min: "1.5"
     example:
       - 'cors-max-age: "1m"'
+  - title: cors-respond-to-options
+    type: bool
+    group: CORS
+    dependencies: cors-enable
+    default: "false"
+    description:
+      - When enabled, answers CORS preflight requests (HTTP `OPTIONS` requests carrying an `Origin` header) directly with a `204 No Content` status, instead of forwarding them to the backend service.
+    tip:
+      - Requires [cors-enable](#cors-enable) to be enabled.
+      - This is a specific annotation; like the other CORS annotations it cannot be merged when multiple ingresses point to the same service.
+    values:
+      - "true"
+      - "false"
+    applies_to:
+      - configmap
+      - ingress
+    version_min: "3.2"
+    example: ['cors-respond-to-options: "true"']
   - title: global-config-snippet
     type: string
     group: config-snippet
@@ -1078,7 +1266,7 @@ annotations:
       - Identifies the ingress controller to be used. If this value is the same as the [--ingress.class](./controller.md#--ingressclass) controller arg, the ingress resource will be processed.
     tip:
       - In kubernetes 1.18+, a new `IngressClass` resource can be referenced by Ingress objects to target an Ingress Controller.
-        More details can be found in the [IngressClass doc entry](./ingressclass.md).
+        More details can be found in the IngressClass documentation.
       - In case both `ingress.class` annotation and `ingressClassName` are used, `ingress.class` will have precedence.
     values:
       - The ingress class name
@@ -1087,6 +1275,8 @@ annotations:
     version_min: "1.4"
     version_max: "3.1"
     example: ['ingress.class: "haproxy"']
+    related_docs:
+      - ./ingressclass.md
   - title: load-balance
     type: string
     group: balance-algorithm
@@ -1559,6 +1749,8 @@ annotations:
       - service
     version_min: "1.6"
     example: ["route-acl: cookie(staging) -m found"]
+    related_docs:
+      - ./canary-deployment.md
   - title: send-proxy-protocol
     type: '["proxy", "proxy-v1", "proxy-v2", "proxy-v2-ssl", "proxy-v2-ssl-cn"]'
     group: send-proxy-protocol
@@ -1675,6 +1867,7 @@ annotations:
     dependencies: ""
     default: "42"
     description:
+      - "Ignored since 3.4: servers are added and removed through the HAProxy runtime API, there are no server slots anymore."
       - Sets the number of server slots to provision in order for HAProxy to scale
         dynamically with no reload.
         If this number is greater than the available endpoints/addresses, the remaining
@@ -1690,6 +1883,7 @@ annotations:
       - ingress
       - service
     version_min: "1.4"
+    version_max: "3.2"
     example: ['scale-server-slots: "75"']
   - title: ssl-certificate
     type: string
@@ -1830,6 +2024,150 @@ annotations:
       syslog-server: |
         address:127.0.0.1, port:514, facility:local0
         address:192.168.1.1, port:514, facility:local1
+  - title: prometheus-endpoint-auth-secret
+    type: string
+    group: prometheus
+    dependencies: ""
+    default: ""
+    description:
+      - Enables basic authentication for the prometheus endpoint and selects the Kubernetes Secret that contains the authorized users and their passwords.
+      - "The Secret data should contain user credentials in the form of `username: encrypted password`, with passwords encrypted with a tool like `mkpasswd` (for example `mkpasswd -m SHA-256`), the same way as for the [auth-secret](#auth-secret) annotation."
+    tip:
+      - The prometheus endpoint is enabled with the `--prometheus` controller argument and listens on the port set by `--controller-port`.
+    values:
+      - "The annotation format is a secret path namespace/secretName"
+    applies_to:
+      - configmap
+    version_min: "1.11"
+    example:
+      - "prometheus-endpoint-auth-secret: haproxy-controller/prometheus-credentials"
+    related_docs:
+      - ./prometheus.md
+  - title: cr-global
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Global custom resource that configures the HAProxy global section.
+    tip: []
+    values:
+      - "The annotation format is a path namespace/name to the custom resource"
+    applies_to:
+      - configmap
+    version_min: "1.8"
+    example:
+      - "cr-global: haproxy-controller/myglobal"
+    related_docs:
+      - ./custom-resources.md
+  - title: cr-defaults
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Defaults custom resource that configures the HAProxy defaults section.
+    tip: []
+    values:
+      - "The annotation format is a path namespace/name to the custom resource"
+    applies_to:
+      - configmap
+    version_min: "1.8"
+    example:
+      - "cr-defaults: haproxy-controller/mydefaults"
+    related_docs:
+      - ./custom-resources.md
+  - title: cr-backend
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Backend custom resource that configures the HAProxy backend section of the corresponding service.
+    tip:
+      - At the ConfigMap level it provides a default backend configuration for all services and at the Ingress level for the underlying services.
+    values:
+      - "The annotation format is a path namespace/name to the custom resource"
+    applies_to:
+      - configmap
+      - ingress
+      - service
+    version_min: "1.8"
+    example:
+      - "cr-backend: haproxy-controller/mybackend"
+    related_docs:
+      - ./custom-resources.md
+  - title: cr-frontend-http
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Frontend custom resource that amends the HTTP frontend of the HAProxy configuration.
+    tip: []
+    values:
+      - "The annotation format is a path namespace/name to the custom resource"
+    applies_to:
+      - configmap
+    version_min: "3.2"
+    example:
+      - "cr-frontend-http: default/test"
+    related_docs:
+      - ./custom-resources.md
+  - title: cr-frontend-https
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Frontend custom resource that amends the HTTPS frontend of the HAProxy configuration.
+    tip: []
+    values:
+      - "The annotation format is a path namespace/name to the custom resource"
+    applies_to:
+      - configmap
+    version_min: "3.2"
+    example:
+      - "cr-frontend-https: default/test"
+    related_docs:
+      - ./custom-resources.md
+  - title: cr-frontend-ssl
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Frontend custom resource that amends the ssl (SSL passthrough) frontend of the HAProxy configuration.
+      - The custom resource is merged over the controller-generated configuration, and lists are merged according to an optional lists merge mode suffix.
+      - The frontend name, the defaults inheritance, the mode, the default backend and the binds are owned by the controller and are never amended.
+      - The annotation has no effect when SSL passthrough is disabled.
+    tip: []
+    values:
+      - "The annotation format is a path namespace/name to the custom resource, with an optional lists merge mode suffix: append (default), prepend or override"
+    applies_to:
+      - configmap
+    version_min: "3.2"
+    example:
+      - "cr-frontend-ssl: default/test:prepend"
+    related_docs:
+      - ./custom-resources.md
+  - title: cr-frontend-stats
+    type: string
+    group: custom-resources
+    dependencies: ""
+    default: ""
+    description:
+      - References the Frontend custom resource that amends the stats frontend of the HAProxy configuration.
+    tip: []
+    values:
+      - "The annotation format is a path namespace/name to the custom resource"
+    applies_to:
+      - configmap
+    version_min: "3.2"
+    example:
+      - "cr-frontend-stats: default/test"
+    related_docs:
+      - ./custom-resources.md
   - title: standalone-backend
     type: bool
     description:

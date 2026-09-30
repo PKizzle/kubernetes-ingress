@@ -37,6 +37,7 @@ import (
 	k8ssync "github.com/haproxytech/kubernetes-ingress/pkg/k8s/sync"
 	"github.com/haproxytech/kubernetes-ingress/pkg/metrics"
 	"github.com/haproxytech/kubernetes-ingress/pkg/route"
+	rutracker "github.com/haproxytech/kubernetes-ingress/pkg/runtime-update-tracker"
 	"github.com/haproxytech/kubernetes-ingress/pkg/status"
 	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
@@ -134,6 +135,7 @@ func (c *HAProxyController) updateHAProxy() {
 	defer func() {
 		c.haproxy.APIDisposeTransaction()
 		instance.Reset()
+		rutracker.GetRuntimeUpdateTracker().Reset()
 	}()
 	// First log here that will contain the "transactionID" field (added in APIStartTransaction)
 	// All subsequent log line will contain the "transactionID" field.
@@ -371,14 +373,14 @@ func (c *HAProxyController) SetGatewayAPIInstalled(gatewayAPIInstalled bool) {
 
 func (c *HAProxyController) manageIngress(ing *store.Ingress) {
 	i := ingress.New(ing, c.osArgs.IngressClass, c.osArgs.EmptyIngressClass, c.annotations)
-	if !i.Supported(c.store, c.annotations) {
+	if !i.Admit(c.store) {
 		logger.Debugf("ingress '%s/%s' ignored: no matching", ing.Namespace, ing.Name)
 	} else {
 		i.Update(c.store, c.haproxy, c.annotations)
 		c.considerDefaultBackend(ing)
-	}
-	if ing.Status == store.ADDED || ing.ClassUpdated {
-		c.updateStatusManager.AddIngress(i)
+		if ing.Status == store.ADDED || ing.ClassUpdated {
+			c.updateStatusManager.AddIngress(i)
+		}
 	}
 }
 
@@ -414,7 +416,7 @@ func (c *HAProxyController) processIngressesWithMerge() {
 			var ingressesToMerge []*store.Ingress
 			for _, ing := range ingresses {
 				i := ingress.New(ing, c.osArgs.IngressClass, c.osArgs.EmptyIngressClass, c.annotations)
-				if !i.Supported(c.store, c.annotations) {
+				if !i.Admit(c.store) {
 					continue
 				}
 				// if the ingress has standalone-backend annotation, put it aside and continue.
@@ -561,6 +563,11 @@ func (c *HAProxyController) processSSLPassthroughInConfigFile() {
 				// As we watch only for white-listed namespaces, we should not worry about iterating over
 				// many ingresses in irrelevant namespaces.
 				// There should only be fake ingresses in irrelevant namespaces so loop should be whithin small amount of ingresses (Prometheus)
+				continue
+			}
+			// Supported and not Admit: this pass decides a global topology, it must not
+			// record a class decision on the ingresses it walks.
+			if !ingress.New(ingResource, c.osArgs.IngressClass, c.osArgs.EmptyIngressClass, c.annotations).Supported(c.store) {
 				continue
 			}
 			if c.sslPassthroughRequested(ingResource) {

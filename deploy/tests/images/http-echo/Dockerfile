@@ -1,8 +1,9 @@
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 ENV GOTOOLCHAIN=auto
 
 COPY *.go /src/
 COPY go.mod /src/go.mod
+COPY go.sum /src/go.sum
 
 RUN cd /src && go build -o echo-http
 

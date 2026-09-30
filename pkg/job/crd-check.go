@@ -30,8 +30,9 @@ import (
 )
 
 func GracefulCRDUpdate(clientset *apiextensionsclientset.Clientset, crd *apiextensionsv1.CustomResourceDefinition) error {
+	var err error
 	for range 3 {
-		_, err := clientset.ApiextensionsV1().CustomResourceDefinitions().Update(context.Background(), crd, metav1.UpdateOptions{})
+		_, err = clientset.ApiextensionsV1().CustomResourceDefinitions().Update(context.Background(), crd, metav1.UpdateOptions{})
 		if err == nil {
 			return nil
 		}
@@ -40,7 +41,9 @@ func GracefulCRDUpdate(clientset *apiextensionsclientset.Clientset, crd *apiexte
 		}
 		time.Sleep(time.Second)
 	}
-	return nil
+	// Retries exhausted on a conflict or a gone resource: report the last failure
+	// instead of claiming the update succeeded.
+	return err
 }
 
 func CRDRefresh(log utils.Logger, osArgs utils.OSArgs) error {

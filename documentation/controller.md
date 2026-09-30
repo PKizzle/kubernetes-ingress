@@ -18,6 +18,7 @@ Image can be run with arguments:
 | [`--default-backend-port`](#--default-backend-port) |  |
 | [`--pprof`](#--pprof) |  |
 | [`--prometheus`](#--prometheus) |  |
+| [`--controller-port`](#--controller-port) | `6060` |
 | [`--default-ssl-certificate`](#--default-ssl-certificate) |  |
 | [`--ingress.class`](#--ingressclass) |  |
 | [`--empty-ingress-class`](#--empty-ingress-class) | `false` |
@@ -31,16 +32,30 @@ Image can be run with arguments:
 | [`--ipv6-bind-address`](#--ipv6-bind-address) | `::` |
 | [`--http-bind-port`](#--http-bind-port) | `8080` |
 | [`--https-bind-port`](#--https-bind-port) | `8443` |
+| [`--http-bind-thread`](#--http-bind-thread) |  |
+| [`--https-bind-thread`](#--https-bind-thread) |  |
+| [`--stats-bind-port`](#--stats-bind-port) | `1024` |
+| [`--stats-bind-thread`](#--stats-bind-thread) |  |
+| [`--healthz-bind-port`](#--healthz-bind-port) | `1042` |
+| [`--healthz-bind-thread`](#--healthz-bind-thread) |  |
 | [`--disable-http`](#--disable-http) | `false` |
 | [`--disable-https`](#--disable-https) | `false` |
 | [`--sync-period`](#--sync-period) | `5s` |
+| [`--initial-sync-period`](#--initial-sync-period) | `0s` |
 | [`--cache-resync-period`](#--cache-resync-period) | `10m` |
 | [`--log`](#--log) | `info` |
 | [`--external`](#--external) | `false` |
 | [`--program`](#--program) | `haproxy in PATH location` |
 | [`--config-dir`](#--config-dir) | `/tmp/haproxy-ingress/etc` |
 | [`--runtime-dir`](#--runtime-dir) | `/tmp/haproxy-ingress/run` |
+| [`--kubeconfig`](#--kubeconfig) |  |
+| [`--version`](#--version) |  |
+| [`--help`](#--help) |  |
 | [`--disable-service-external-name`](#--disable-service-external-name) | `false` |
+| [`--localpeer-port`](#--localpeer-port) | `10000` |
+| [`--with-gopherd`](#--with-gopherd) |  |
+| [`--with-pebble`](#--with-pebble) |  |
+| [`--with-s6-overlay`](#--with-s6-overlay) |  |
 | [`--channel-size`](#--channel-size) | `600` |
 | [`--disable-config-snippets`](#--disable-config-snippets) |  |
 | [`--disable-quic`](#--disable-quic) | `false` |
@@ -52,6 +67,8 @@ Image can be run with arguments:
 | [`--output-file`](#--output-file) |  |
 | [`--disable-ingress-status-update`](#--disable-ingress-status-update) | `false` |
 | [`--enable-custom-annotations-on-ingress`](#--enable-custom-annotations-on-ingress) |  |
+| [`--experimental`](#--experimental) |  |
+| [`--custom-validation-rules`](#--custom-validation-rules) |  |
 
 
 ### `--configmap`
@@ -74,7 +91,7 @@ Example:
 
 ### `--job-check-crd`
 
-  Special mode for controller that checks if the CRDs are installed and are on latest version. Note that this will not run ingress controller, it just checks if CRDs are OK and exits
+  Special mode for controller that installs missing CRDs and updates the existing ones to the latest version. Note that this will not run ingress controller, it just creates or updates the CRDs and then exits
 
 Possible values:
 
@@ -296,6 +313,32 @@ Example:
 --prometheus
 ```
 
+Related documentation:
+
+- [prometheus.md](./prometheus.md)
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--controller-port`
+
+  Port to listen on for the controller data server which serves the prometheus and pprof endpoints. The endpoints are available at the /metrics and /debug/pprof paths. More details can be found in the prometheus documentation.
+
+Possible values:
+
+- A valid port in the range. Default: 6060
+
+Example:
+
+```yaml
+--controller-port=6060
+```
+
+Related documentation:
+
+- [prometheus.md](./prometheus.md)
+
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
 
 ***
@@ -322,7 +365,7 @@ Example:
 
   A name to assign to the ingress controller so that Ingress objects can target it apart from other running ingress controllers.
 
-  :information_source: In kubernetes 1.18+, a new `IngressClass` resource can be referenced by Ingress objects to target an Ingress Controller. More details can be found in the [IngressClass doc entry](./ingressclass.md).
+  :information_source: In kubernetes 1.18+, a new `IngressClass` resource can be referenced by Ingress objects to target an Ingress Controller. More details can be found in the IngressClass documentation.
 
 Possible values:
 
@@ -333,6 +376,10 @@ Example:
 ```yaml
 --ingress.class=haproxy
 ```
+
+Related documentation:
+
+- [ingressclass.md](./ingressclass.md)
 
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
 
@@ -369,6 +416,10 @@ Example:
 ```yaml
 --gateway-controller-name=haproxy.org/gateway-controller
 ```
+
+Related documentation:
+
+- [gateway-api.md](./gateway-api.md)
 
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
 
@@ -536,6 +587,114 @@ Example:
 
 ***
 
+### `--http-bind-thread`
+
+  Sets the thread parameter of the HTTP frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+
+Possible values:
+
+- A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+
+Example:
+
+```yaml
+--http-bind-thread=1-2
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--https-bind-thread`
+
+  Sets the thread parameter of the HTTPS frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+
+Possible values:
+
+- A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+
+Example:
+
+```yaml
+--https-bind-thread=3-4
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--stats-bind-port`
+
+  Port to listen on for the stats page.
+
+Possible values:
+
+- A valid port in the range. Default: 1024
+
+Example:
+
+```yaml
+--stats-bind-port=1024
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--stats-bind-thread`
+
+  Sets the thread parameter of the stats frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+
+Possible values:
+
+- A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+
+Example:
+
+```yaml
+--stats-bind-thread=1-1
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--healthz-bind-port`
+
+  Port to listen on for the health probes endpoint of the controller, used by the readiness probe.
+
+Possible values:
+
+- A valid port in the range. Default: 1042
+
+Example:
+
+```yaml
+--healthz-bind-port=1042
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--healthz-bind-thread`
+
+  Sets the thread parameter of the healthz frontend bind line, pinning it to specific HAProxy worker threads. Useful when the nbthread annotation sets more than one thread.
+
+Possible values:
+
+- A thread or a range of threads in the 1-1 format, same syntax as the HAProxy thread bind parameter
+
+Example:
+
+```yaml
+--healthz-bind-thread=1-1
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
 ### `--disable-http`
 
   Disabling the HTTP frontend.
@@ -584,6 +743,24 @@ Example:
 
 ```yaml
 --sync-period=10s
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--initial-sync-period`
+
+  Sets the period to wait before the controller runs the first sync of the HAProxy configuration file after startup. Later syncs are performed at the --sync-period interval.
+
+Possible values:
+
+- An integer with unit of time (1s = 1 second, 1m = 1 minute, 1h = 1 hour); Defaults to 0s (first sync executed as soon as caches are populated)
+
+Example:
+
+```yaml
+--initial-sync-period=30s
 ```
 
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
@@ -711,6 +888,69 @@ Example:
 
 ***
 
+### `--kubeconfig`
+
+  Path to the kubeconfig file to use when running controller in [external mode](#--external), combined with -e. Defaults to the kubeconfig file in the user home directory.
+
+:warning: this is only available in external mode
+
+
+Possible values:
+
+- Path to a kubeconfig file
+
+Example:
+
+```yaml
+--external --kubeconfig=/home/user/.kube/config
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--version`
+
+  Prints the version of the Ingress Controller and exits.
+
+:warning: this is only available in external mode
+
+
+Possible values:
+
+- this is boolean flag
+
+Example:
+
+```yaml
+--version
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--help`
+
+  Prints the help message listing all the controller arguments and exits.
+
+:warning: this is only available in external mode
+
+
+Possible values:
+
+- this is boolean flag
+
+Example:
+
+```yaml
+--help
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
 ### `--disable-service-external-name`
 
   Disable forwarding to ExternalName Services due to CVE-2021-25740
@@ -724,6 +964,95 @@ Example:
 ```yaml
 --disable-service-external-name
 ```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--localpeer-port`
+
+  Sets the port used by the HAProxy peers protocol to synchronize the rate limiting
+stick tables between controller replicas. Each replica announces itself as a peer
+on this port (pod IP and port), so rate limit counters are shared and a client is
+rate limited globally even when its requests hit different replicas.
+The port should be the same on all replicas and reachable between them, and it must
+not be already used inside the pod.
+
+Possible values:
+
+- A valid port in the range. Default: 10000
+
+Example:
+
+```yaml
+--localpeer-port=10000
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--with-gopherd`
+
+  Use gopherd as the process supervisor inside the pod, to start/stop/reload HAProxy and to restart the controller when it exits. More details in the gopherd documentation.
+
+Possible values:
+
+- this is boolean flag
+
+Example:
+
+```yaml
+--with-gopherd
+```
+
+Related documentation:
+
+- [gopherd.md](./gopherd.md)
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--with-pebble`
+
+  Deprecated, use --with-gopherd instead. Use pebble to start/stop/reload HAProxy. A deprecation warning is logged and support will be removed in a future release.
+
+Possible values:
+
+- this is boolean flag
+
+Example:
+
+```yaml
+--with-pebble
+```
+
+Related documentation:
+
+- [gopherd.md](./gopherd.md)
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--with-s6-overlay`
+
+  Deprecated, use --with-gopherd instead. Use s6 overlay to start/stop/reload HAProxy. A deprecation warning is logged and support will be removed in a future release.
+
+Possible values:
+
+- this is boolean flag
+
+Example:
+
+```yaml
+--with-s6-overlay
+```
+
+Related documentation:
+
+- [gopherd.md](./gopherd.md)
 
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
 
@@ -932,6 +1261,56 @@ Example:
 ```yaml
 --enable-custom-annotations-on-ingress
 ```
+
+Related documentation:
+
+- [annotations-custom.md](./annotations-custom.md)
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--experimental`
+
+  Activates experimental features by providing a comma separated list of them.
+Experimental features may change or be removed in a future release.
+The only feature currently available is use-ingress-merge, which processes
+ingresses by merging the annotations of the ingresses that reference the same
+service, instead of handling each ingress separately.
+
+Possible values:
+
+- Comma separated list of experimental features to activate
+
+Example:
+
+```yaml
+--experimental=use-ingress-merge
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--custom-validation-rules`
+
+  References the ValidationRules custom resource that defines user defined custom
+annotations with CEL validation. More details can be found in the
+custom annotations documentation.
+
+Possible values:
+
+- The name of the ValidationRules resource in namespace/name format
+
+Example:
+
+```yaml
+--custom-validation-rules=haproxy-controller/example-validationrules
+```
+
+Related documentation:
+
+- [annotations-custom.md](./annotations-custom.md)
 
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
 

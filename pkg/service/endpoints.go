@@ -28,6 +28,9 @@ import (
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 )
 
+// externalNameServer is the one server of a DNS backend; renames edit it in place.
+const externalNameServer = "SRV_1"
+
 // HandleHAProxySrvs handles the haproxy backend servers of the corresponding IngressPath (service + port)
 func (s *Service) HandleHAProxySrvs(k8s store.K8s, client api.HAProxyClient) {
 	backend, err := s.getRuntimeBackend(k8s)
@@ -42,9 +45,19 @@ func (s *Service) HandleHAProxySrvs(k8s store.K8s, client api.HAProxyClient) {
 		return
 	}
 	backend.Name = s.backend.Name // set backendName in store.PortEndpoints for runtime updates.
+	for _, name := range []string{"scale-server-slots", "server-slots", "servers-increment"} {
+		if annotations.String(name, s.annotations...) != "" {
+			logger.Warningf("backend '%s': annotation [%s] is DEPRECATED and ignored, servers are added through the runtime API", s.backend.Name, name)
+		}
+	}
 	// scale servers
 	if s.resource.DNS == "" {
-		s.scaleHAProxySrvs(backend, client)
+		s.scaleHAProxySrvs(backend)
+	} else if current, _ := client.BackendServerGet(externalNameServer, s.backend.Name); current != nil {
+		// The runtime never learns about a hostname edit; only a reload does.
+		srv := backend.HAProxySrvs[externalNameServer]
+		changed := current.Address != srv.Address || current.Port == nil || *current.Port != srv.Port
+		instance.ReloadIf(changed, "backend '%s': external name target changed", s.backend.Name)
 	}
 	// update servers
 	for _, srvSlot := range backend.HAProxySrvs {
@@ -52,24 +65,38 @@ func (s *Service) HandleHAProxySrvs(k8s store.K8s, client api.HAProxyClient) {
 			s.updateHAProxySrv(client, *srvSlot)
 		}
 	}
+	// Deleted servers were just written as MAINT; the final commit drops them from the file.
+	for _, server := range backend.HAProxySrvs {
+		if server.Deleted {
+			delete(backend.HAProxySrvs, server.Name)
+		}
+	}
+
 	if backend.DynUpdateFailed {
 		backend.DynUpdateFailed = false
 		instance.Reload("backend '%s': dynamic update failed", backend.Name)
 	}
 }
 
-func (s *Service) updateHAProxySrv(client api.HAProxyClient, srvSlot store.HAProxySrv) {
-	srv := s.serverModel(srvSlot)
-	//revive:disable-next-line:line-length-limit
-	logger.Tracef("[CONFIG] [BACKEND] [SERVER] backend %s: about to update server in configuration file :  models.Server { Name: %s, Port: %d, Address: %s, Maintenance: %s }", s.backend.Name, srv.Name, *srv.Port, srv.Address, srv.Maintenance)
-
-	errAPI := client.BackendServerCreateOrUpdate(s.backend.Name, srv)
-	if errAPI == nil {
-		logger.Tracef("[CONFIG] [BACKEND] [SERVER] Creating/Updating server '%s/%s'", s.backend.Name, srv.Name)
+// scaleHAproxySrvs adds servers to match available addresses
+func (s *Service) scaleHAProxySrvs(backend *store.RuntimeBackend) {
+	if backend.HAProxySrvs == nil {
+		backend.HAProxySrvs = make(map[string]*store.HAProxySrv)
 	}
+	for runtimeEndpoint := range backend.Endpoints {
+		srv := &store.HAProxySrv{
+			Name:     runtimeEndpoint.ComputeServerName(),
+			Address:  runtimeEndpoint.Address,
+			Port:     runtimeEndpoint.Port,
+			Modified: true,
+		}
+		backend.HAProxySrvs[srv.Name] = srv
+	}
+	backend.Endpoints = map[store.RuntimeEndpoint]struct{}{}
 }
 
-func (s *Service) serverModel(srvSlot store.HAProxySrv) models.Server {
+// updateHAProxySrv updates corresponding HAProxy backend server or creates one if it does not exist
+func (s *Service) updateHAProxySrv(client api.HAProxyClient, srvSlot store.HAProxySrv) {
 	srv := models.Server{
 		Name:         srvSlot.Name,
 		Port:         utils.PtrInt64(1),
@@ -85,120 +112,13 @@ func (s *Service) serverModel(srvSlot store.HAProxySrv) models.Server {
 		srv.Port = utils.PtrInt64(srvSlot.Port)
 		srv.Maintenance = "disabled"
 	}
-	return srv
-}
 
-// scaleHAproxySrvs adds servers to match available addresses
-func (s *Service) scaleHAProxySrvs(backend *store.RuntimeBackend, client api.HAProxyClient) {
-	if s.dynamicServerManagementAvailable(client) {
-		s.scaleHAProxySrvsDynamic(backend, client)
-		return
+	//revive:disable-next-line:line-length-limit
+	logger.Debugf("[CONFIG] [BACKEND] [SERVER] [UPDATE] backend %s: about to update server in configuration file :  models.Server { Name: %s, Port: %d, Address: %s, Maintenance: %s }", s.backend.Name, srv.Name, *srv.Port, srv.Address, srv.Maintenance)
+	errAPI := client.BackendServerCreateOrUpdate(s.backend.Name, srv)
+	if errAPI != nil {
+		logger.Errorf("[CONFIG] [BACKEND] [SERVER] %v", errAPI)
 	}
-	var annVal int
-	var annErr error
-	// Add disabled HAProxySrvs to match "scale-server-slots"
-	// scale-server-slots has a default value in defaultAnnotations
-	// "servers-increment", "server-slots" are legacy annotations
-	srvSlots := 42
-	for _, annotation := range []string{"servers-increment", "server-slots", "scale-server-slots"} {
-		annVal, annErr = annotations.Int(annotation, s.annotations...)
-		if annErr != nil {
-			logger.Errorf("[CONFIG] [BACKEND] [SERVER] Scale HAProxy servers: %s", annErr)
-		} else if annVal != 0 {
-			srvSlots = annVal
-			break
-		}
-	}
-	// We expect to have these slots : the already existing ones from backend.HAProxySrvs and the new ones to be added backend.Endpoints
-	// Keep in mind this is about slots not servers. New servers can be already added to backend.HAProxySrvs if the room is sufficient.
-	// The name backend.Endpoints is misleading, it's really about new slots that are parts of new servers and can't have been added directly.
-	expectedSrvSlots := len(backend.Endpoints) + len(backend.HAProxySrvs)
-	// We want at least the expected number of slots ...
-	newSrvSlots := expectedSrvSlots
-	// ... but if it's not a modulo srvSlots or if it's zero (shouldn't happen) ...
-	if expectedSrvSlots%srvSlots != 0 || expectedSrvSlots == 0 {
-		// ... we compute the nearest number of slots greather than expectedSrvSlots and being a modulo of srvSlots
-		newSrvSlots = expectedSrvSlots - (expectedSrvSlots % srvSlots) + srvSlots
-	}
-
-	// Get the number of enabled servers in the current list of servers.
-	enabledSlots := 0
-	for _, server := range backend.HAProxySrvs {
-		if server.Address != "" {
-			enabledSlots++
-		}
-	}
-	// If we have to add new slots we'll have to reload, so we can expand the number of free slots by the number srvSlots.
-	// But we should add any only if there is no room left in the existing list of servers.
-	if enabledSlots+len(backend.Endpoints) > len(backend.HAProxySrvs) &&
-		newSrvSlots-(enabledSlots+len(backend.Endpoints)) < srvSlots && newSrvSlots > srvSlots {
-		newSrvSlots += srvSlots
-	}
-
-	// Create the future slice of slots of the size newSrvSlots ...
-	slots := make([]*store.HAProxySrv, newSrvSlots)
-	// ... copy the existing servers into ...
-	copy(slots, backend.HAProxySrvs)
-	i := len(backend.HAProxySrvs)
-	// ... then add the new slots ...
-	for endpoint := range backend.Endpoints {
-		srv := &store.HAProxySrv{
-			Name:     fmt.Sprintf("SRV_%d", i+1),
-			Address:  endpoint.Address,
-			Port:     endpoint.Port,
-			Modified: true,
-		}
-		slots[i] = srv
-		i++
-	}
-	// ... fill in the remaining slots with disabled (empty address) slots.
-	for j := i; j < len(slots); j++ {
-		srv := &store.HAProxySrv{
-			Name:     fmt.Sprintf("SRV_%d", j+1),
-			Address:  "",
-			Port:     1,
-			Modified: true,
-		}
-		slots[j] = srv
-	}
-	instance.ReloadIf(len(backend.HAProxySrvs) < len(slots), "[CONFIG] [BACKEND] [SERVER] Server slots in backend '%s' scaled to match available endpoints", s.backend.Name)
-	backend.Endpoints = store.RuntimeEndpoints{}
-	backend.HAProxySrvs = slots
-}
-
-func (s *Service) scaleHAProxySrvsDynamic(backend *store.RuntimeBackend, client api.HAProxyClient) {
-	slots := make([]*store.HAProxySrv, len(backend.HAProxySrvs), len(backend.HAProxySrvs)+len(backend.Endpoints))
-	copy(slots, backend.HAProxySrvs)
-	i := len(backend.HAProxySrvs)
-	for endpoint := range backend.Endpoints {
-		srv := &store.HAProxySrv{
-			Name:     fmt.Sprintf("SRV_%d", i+1),
-			Address:  endpoint.Address,
-			Port:     endpoint.Port,
-			Modified: true,
-		}
-		if err := client.RuntimeServerAdd(backend.Name, s.serverModel(*srv), s.backend.DefaultServer); err != nil {
-			backend.DynUpdateFailed = true
-			logger.Warningf("[RUNTIME] [BACKEND] [SERVER] backend '%s': unable to dynamically add server '%s', falling back to reload: %s", backend.Name, srv.Name, err)
-		}
-		slots = append(slots, srv)
-		i++
-	}
-	backend.Endpoints = store.RuntimeEndpoints{}
-	backend.HAProxySrvs = slots
-}
-
-func (s *Service) dynamicServerManagementAvailable(client api.HAProxyClient) bool {
-	if s.backend == nil || s.resource.DNS != "" {
-		return false
-	}
-	if !client.RuntimeCapabilities().DynamicServers {
-		return false
-	}
-	if s.backend.Balance != nil && s.backend.Balance.Algorithm != nil && *s.backend.Balance.Algorithm == "static-rr" {
-		return false
-	}
-	return true
 }
 
 func (s *Service) getRuntimeBackend(k8s store.K8s) (backend *store.RuntimeBackend, err error) {
@@ -239,9 +159,9 @@ func (s *Service) getExternalNameEndpoints() (endpoints *store.RuntimeBackend, e
 		return nil, fmt.Errorf("service '%s': service port '%s' not found", s.resource.Name, ingressPort)
 	}
 	endpoints = &store.RuntimeBackend{
-		HAProxySrvs: []*store.HAProxySrv{
-			{
-				Name:     "SRV_1",
+		HAProxySrvs: map[string]*store.HAProxySrv{
+			externalNameServer: {
+				Name:     externalNameServer,
 				Address:  s.resource.DNS,
 				Port:     port,
 				Modified: true,

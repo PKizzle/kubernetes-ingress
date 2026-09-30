@@ -12,6 +12,17 @@ func SetGlobal(global *models.Global, logTargets *models.LogTargets, env Env) {
 	// Note: MasterWorker is deprecated in HAProxy 3.3 and will be removed in 3.5.
 	// Use -W or -Ws in the startup script instead.
 	global.Pidfile = env.PIDFile
+	// HAProxy 3.5-dev7 chroots itself whenever it has the privileges and the
+	// global section names no chroot. The controller keeps talking to the
+	// process over the runtime socket and rewrites certificate and map files
+	// that HAProxy re-reads by path at runtime, none of which survives a
+	// chroot. "/" is the documented way to ask for no chroot at all, and it
+	// has to be set here rather than in haproxy.cfg: the global section is
+	// rebuilt from scratch on every sync, so a directive that only exists on
+	// disk would be dropped and then re-diffed on every pass.
+	if global.Chroot == "" {
+		global.Chroot = "/"
+	}
 	runtimeAPIs := []*models.RuntimeAPI{}
 	if env.RuntimeSocket != "" {
 		runtimeAPIs = append(runtimeAPIs, &models.RuntimeAPI{

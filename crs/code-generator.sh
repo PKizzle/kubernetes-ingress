@@ -9,79 +9,102 @@ client_native_version=$(go list -m -f "{{.Version}}" github.com/haproxytech/clie
 echo "Client Native Version: $client_native_version"
 for file in crs/api/ingress/v3/*.go; do
     echo "$file"
-	# Use sed to replace the version string in Go files with the new version
-	# Check on which os the script is running and use the correct sed command (macOS uses a different syntax)
-	if [[ "$OSTYPE" == "darwin"* ]]; then
-		gsed -i "s@// +kubebuilder:metadata:annotations=\"haproxy.org/client-native=.*\"@// +kubebuilder:metadata:annotations=\"haproxy.org/client-native=$client_native_version\"@" $file
-    else
-    	sed -i "s@// +kubebuilder:metadata:annotations=\"haproxy.org/client-native=.*\"@// +kubebuilder:metadata:annotations=\"haproxy.org/client-native=$client_native_version\"@" $file
-	fi
+    # Use sed to replace the version string in Go files with the new version
+    sed -i  "s@// +kubebuilder:metadata:annotations=\"haproxy.org/client-native=.*\"@// +kubebuilder:metadata:annotations=\"haproxy.org/client-native=$client_native_version\"@" $file
 done
 
 # code-generator build native, versioned clients, informers and other helpers
 # via Kubernetes code generators from k8s.oi/code-generator
 
-CR_DIR=$( cd -- "$( dirname -- "$( readlink -f -- "${BASH_SOURCE[0]}"; )" )" &> /dev/null && pwd )
-OUTPUT_DIR="${CR_DIR}/generated"
-HDR_FILE="$( readlink -f -- "${CR_DIR}/../assets/license-header.txt"; )"
+CR_DIR=$(dirname "$0")
+HDR_FILE="${CR_DIR}/../assets/license-header.txt"
 CR_PKG="github.com/haproxytech/kubernetes-ingress/crs"
-if [[ "$OSTYPE" == "darwin"* ]]; then
-	API_PKGS=$(find "${CR_DIR}/api" -mindepth 2 -type d | gsed "s|^${CR_DIR}/api/|${CR_PKG}/api/|" | sort | tr '\n' ',' | gsed 's/,$//')
-else
-	API_PKGS=$(find "${CR_DIR}/api" -mindepth 2 -type d | sed "s|^${CR_DIR}/api/|${CR_PKG}/api/|" | sort | tr '\n' ',' | sed 's/,$//')
-fi
+API_PKGS=$(find ${CR_DIR}/api -mindepth 2 -type d -printf "$CR_PKG/api/%P\n"| sort | tr '\n' ',')
+API_PKGS=${API_PKGS::-1} # remove trailing ","
 
 # Install Kubernetes Code Generators from k8s.io/code-generator
 
 VERSION=$(go list -m  k8s.io/api  | cut -d ' ' -f2)
-GOBIN="$(go env GOBIN)"
-gopath="$(go env GOPATH)"
 gobin="${GOBIN:-$(go env GOPATH)/bin}"
-go install k8s.io/code-generator/cmd/{deepcopy-gen,client-gen,lister-gen,informer-gen,defaulter-gen,register-gen}@$VERSION
+go install k8s.io/code-generator/cmd/{deepcopy-gen,register-gen,client-gen,lister-gen,informer-gen}@$VERSION
 
 # Generate Code
-IFS=','
-for API_PKG in $API_PKGS; do
+# Each API package writes to its own output directory, so the packages are
+# generated concurrently. Their logs are buffered and printed per package,
+# otherwise the two runs interleave into something unreadable.
+generate_api_pkg() {
+    API_PKG="$1"
+    CR_VERSION=${API_PKG#"$CR_PKG/"}
+    GEN_DIR="${CR_DIR}/generated/${CR_VERSION}"
+    GEN_PKG="${CR_PKG}/generated/${CR_VERSION}"
     echo "Generating code for $API_PKG"
 
     echo "Generating deepcopy funcs"
-    GOPATH=$gopath "${gobin}/deepcopy-gen"\
-    --output-file "zz_generated.deepcopy.go"\
-        --go-header-file "${HDR_FILE}" "${API_PKG}"
+    "${gobin}/deepcopy-gen"\
+        --output-file zz_generated.deepcopy.go\
+        --go-header-file ${HDR_FILE}\
+        "${API_PKG}"
 
     echo "Generating register funcs"
-    GOPATH=$gopath "${gobin}/register-gen"\
-    --output-file "zz_generated.register.go"\
-        --go-header-file "${HDR_FILE}" "${API_PKG}"
-
-    CR_VERSION=${API_PKG#"$CR_PKG/"}
+    "${gobin}/register-gen"\
+        --output-file zz_generated.register.go\
+        --go-header-file ${HDR_FILE}\
+        "${API_PKG}"
 
     echo "Generating clientset"
-    GOPATH=$gopath "${gobin}/client-gen"\
+    rm -rf "${GEN_DIR}/clientset"
+    "${gobin}/client-gen"\
         --plural-exceptions "Defaults:Defaults,ValidationRules:ValidationRules"\
         --clientset-name "versioned"\
         --input "${API_PKG}"\
-        --input-base "" \
-        --output-pkg "${CR_PKG}/generated/${CR_VERSION}/clientset"\
-        --go-header-file "${HDR_FILE}"\
-        --output-dir "${OUTPUT_DIR}/${CR_VERSION}/clientset" "${API_PKG}"
+        --input-base ""\
+        --output-dir "${GEN_DIR}/clientset"\
+        --output-pkg "${GEN_PKG}/clientset"\
+        --go-header-file ${HDR_FILE}
 
     echo "Generating listers"
-    GOPATH=$gopath "${gobin}/lister-gen"\
+    rm -rf "${GEN_DIR}/listers"
+    "${gobin}/lister-gen"\
         --plural-exceptions "Defaults:Defaults,ValidationRules:ValidationRules"\
-        --output-pkg "${CR_PKG}/generated/${CR_VERSION}/listers"\
-        --go-header-file "${HDR_FILE}"\
-        --output-dir "${OUTPUT_DIR}/${CR_VERSION}/listers" "${API_PKG}"
+        --output-dir "${GEN_DIR}/listers"\
+        --output-pkg "${GEN_PKG}/listers"\
+        --go-header-file ${HDR_FILE}\
+        "${API_PKG}"
 
     echo "Generating informers"
-        GOPATH=$gopath "${gobin}/informer-gen"\
-            --plural-exceptions "Defaults:Defaults,ValidationRules:ValidationRules"\
-            --versioned-clientset-package "${CR_PKG}/generated/${CR_VERSION}/clientset/versioned"\
-            --listers-package "${CR_PKG}/generated/${CR_VERSION}/listers"\
-            --output-pkg "${CR_PKG}/generated/${CR_VERSION}/informers"\
-            --go-header-file "${HDR_FILE}"\
-            --output-dir "${OUTPUT_DIR}/${CR_VERSION}/informers" "${API_PKG}"
+    rm -rf "${GEN_DIR}/informers"
+    "${gobin}/informer-gen"\
+        --plural-exceptions "Defaults:Defaults,ValidationRules:ValidationRules"\
+        --versioned-clientset-package "${GEN_PKG}/clientset/versioned"\
+        --listers-package "${GEN_PKG}/listers"\
+        --output-dir "${GEN_DIR}/informers"\
+        --output-pkg "${GEN_PKG}/informers"\
+        --go-header-file ${HDR_FILE}\
+        "${API_PKG}"
+}
+
+LOG_DIR=$(mktemp -d)
+pids=""
+IFS=','
+for API_PKG in $API_PKGS; do
+    generate_api_pkg "$API_PKG" > "${LOG_DIR}/$(echo "$API_PKG" | tr '/' '_').log" 2>&1 &
+    pids="$pids $!"
 done
+
+unset IFS
+status=0
+for pid in $pids; do
+    wait "$pid" || status=1
+done
+for log in "${LOG_DIR}"/*.log; do
+    cat "$log"
+done
+rm -rf "${LOG_DIR}"
+if [ "$status" -ne 0 ]; then
+    echo "code generation failed" >&2
+    exit 1
+fi
+IFS=','
 
 CONTROLLER_GEN_VERSION=$(go list -m  sigs.k8s.io/controller-tools  | cut -d ' ' -f2)
 go install sigs.k8s.io/controller-tools/cmd/controller-gen@${CONTROLLER_GEN_VERSION}
@@ -90,11 +113,7 @@ go install sigs.k8s.io/controller-tools/cmd/controller-gen@${CONTROLLER_GEN_VERS
 echo "Controller-gen: " ${CONTROLLER_GEN_VERSION}
 controller-gen crd paths=./crs/api/ingress/v3/...  output:crd:dir=./crs/definition
 # remove code-gen annotation (dependabot fails)
-if [[ "$OSTYPE" == "darwin"* ]]; then
-    find "${CR_DIR}/definition" -type f -name '*.yaml' -exec gsed -i '/controller-gen.kubebuilder.io\/version/d' {} +
-else
-    find "${CR_DIR}/definition" -type f -name '*.yaml' -exec sed -i '/controller-gen.kubebuilder.io\/version/d' {} +
-fi
+find ${CR_DIR}/definition -type f -name '*.yaml' -exec sed -i '/controller-gen.kubebuilder.io\/version/d' {} +
 
 
 # # Removal of some fields from the CRDs

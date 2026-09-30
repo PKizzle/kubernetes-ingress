@@ -21,6 +21,7 @@ more info about custom annotations can be found in [annotations-custom.md](annot
 | [auth-realm](#authentication) | string | "Protected Content" | auth-type, auth-secret |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [blacklist](#access-control) | IPs/CIDRs or pattern file |  |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [deny-list](#access-control) | IPs/CIDRs or pattern file |  |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
+| [abortonclose](#backend-checks) | [bool](#bool) | "false" |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [check](#backend-checks) | [bool](#bool) | "true" |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [check-http](#backend-checks) | string |  | check |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [check-interval](#backend-checks) | [time](#time) |  | check |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
@@ -35,6 +36,7 @@ more info about custom annotations can be found in [annotations-custom.md](annot
 | [cors-allow-credentials](#CORS) | [bool](#bool) | "false" | cors-enable |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [cors-allow-headers](#CORS) | string | "*" | cors-enable |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [cors-max-age](#CORS) | [time](#time) | "5s" | cors-enable |:large_blue_circle:|:large_blue_circle:|:white_circle:|
+| [cors-respond-to-options](#CORS) | [bool](#bool) | "false" | cors-enable |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [global-config-snippet](#config-snippet) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
 | [frontend-config-snippet](#config-snippet) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
 | [stats-config-snippet](#config-snippet) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
@@ -76,13 +78,20 @@ more info about custom annotations can be found in [annotations-custom.md](annot
 | [server-proto](#server-proto) | ["h2"] |  |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [server-ssl](#server-ssl) | [bool](#bool) | "false" |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [set-host](#set-host) | string |  |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
-| [scale-server-slots](#backend-scaling) | number | 42 |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [ssl-certificate](#ssl-offloading) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
 | [ssl-passthrough](#https) | [bool](#bool) | "false" |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [ssl-redirect](#https) | [bool](#bool) | "false" | https |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [ssl-redirect-code](#https) | [301, 302, 303] | "302" | ssl-redirect |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [ssl-redirect-port](#https) | number | 8443 | ssl-redirect |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [syslog-server](#logging) | [syslog](#syslog-fields) | "address:127.0.0.1, facility: local0, level: notice" |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [prometheus-endpoint-auth-secret](#prometheus) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [cr-global](#custom-resources) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [cr-defaults](#custom-resources) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [cr-backend](#custom-resources) | string |  |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
+| [cr-frontend-http](#custom-resources) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [cr-frontend-https](#custom-resources) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [cr-frontend-ssl](#custom-resources) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
+| [cr-frontend-stats](#custom-resources) | string |  |  |:large_blue_circle:|:white_circle:|:white_circle:|
 | [standalone-backend](#standalone-backend) | [bool](#bool) |  |  |:white_circle:|:large_blue_circle:|:large_blue_circle:|
 | [timeout-check](#timeouts) | [time](#time) |  |  |:large_blue_circle:|:large_blue_circle:|:large_blue_circle:|
 | [timeout-client](#timeouts) | [time](#time) | "50s" |  |:large_blue_circle:|:white_circle:|:white_circle:|
@@ -228,6 +237,27 @@ Example:
 
 ```yaml
 cors-max-age: "1m"
+```
+
+##### `cors-respond-to-options`
+
+  When enabled, answers CORS preflight requests (HTTP `OPTIONS` requests carrying an `Origin` header) directly with a `204 No Content` status, instead of forwarding them to the backend service.
+
+  Available on:  `configmap`  `ingress`
+
+  :information_source: Requires [cors-enable](#cors-enable) to be enabled.
+
+  :information_source: This is a specific annotation; like the other CORS annotations it cannot be merged when multiple ingresses point to the same service.
+
+Possible values:
+
+- true
+- false `default`
+
+Example:
+
+```yaml
+cors-respond-to-options: "true"
 ```
 
 <p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
@@ -456,6 +486,24 @@ server-ca: "ns1/ca"
 
 #### Backend Checks
 
+##### `abortonclose`
+
+  Enables the HAProxy `abortonclose` option on the corresponding backend. When a client closes its connection, HAProxy aborts the pending connection to the backend server instead of waiting for the server response.
+  This frees backend capacity as soon as clients disconnect, at the cost of discarding responses that the server may still be sending.
+
+  Available on:  `configmap`  `ingress`  `service`
+
+Possible values:
+
+- true
+- false `default`
+
+Example:
+
+```yaml
+abortonclose: "true"
+```
+
 ##### `check`
 
   Enables TCP level health checks on pods and attempts a TCP connection periodically.
@@ -507,30 +555,6 @@ Example:
 ```yaml
 check: "true"
 check-interval: "1m"
-```
-
-<p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
-
-***
-
-#### Backend Scaling
-
-##### `scale-server-slots`
-
-  Sets the number of server slots to provision in order for HAProxy to scale dynamically with no reload. If this number is greater than the available endpoints/addresses, the remaining slots will be disabled (put on stand-by) and ready to be used. If this number is lower, the remaining endpoints/addresses will be added after scaling the HAProxy backend with a reload.
-
-  Available on:  `configmap`  `ingress`  `service`
-
-  :information_source: Equivalent old annotations are `servers-increment` and `server-slots`
-
-Possible values:
-
-- Integer value indicating the number of backend servers to provision. Defaults to 42.
-
-Example:
-
-```yaml
-scale-server-slots: "75"
 ```
 
 <p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
@@ -734,6 +758,160 @@ Example:
 ```yaml
 cookie-persistence-no-dynamic: "mycookie"
 ```
+
+<p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
+
+***
+
+#### Custom Resources
+
+- These annotations reference a Custom Resource (CR) which holds a full HAProxy configuration section, validated by its CRD.
+- More details in the [custom resources documentation](./custom-resources.md).
+
+##### `cr-global`
+
+  References the Global custom resource that configures the HAProxy global section.
+
+  Available on:  `configmap`
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource
+
+Example:
+
+```yaml
+cr-global: haproxy-controller/myglobal
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
+
+##### `cr-defaults`
+
+  References the Defaults custom resource that configures the HAProxy defaults section.
+
+  Available on:  `configmap`
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource
+
+Example:
+
+```yaml
+cr-defaults: haproxy-controller/mydefaults
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
+
+##### `cr-backend`
+
+  References the Backend custom resource that configures the HAProxy backend section of the corresponding service.
+
+  Available on:  `configmap`  `ingress`  `service`
+
+  :information_source: At the ConfigMap level it provides a default backend configuration for all services and at the Ingress level for the underlying services.
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource
+
+Example:
+
+```yaml
+cr-backend: haproxy-controller/mybackend
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
+
+##### `cr-frontend-http`
+
+  References the Frontend custom resource that amends the HTTP frontend of the HAProxy configuration.
+
+  Available on:  `configmap`
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource
+
+Example:
+
+```yaml
+cr-frontend-http: default/test
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
+
+##### `cr-frontend-https`
+
+  References the Frontend custom resource that amends the HTTPS frontend of the HAProxy configuration.
+
+  Available on:  `configmap`
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource
+
+Example:
+
+```yaml
+cr-frontend-https: default/test
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
+
+##### `cr-frontend-ssl`
+
+  References the Frontend custom resource that amends the ssl (SSL passthrough) frontend of the HAProxy configuration.
+  The custom resource is merged over the controller-generated configuration, and lists are merged according to an optional lists merge mode suffix.
+  The frontend name, the defaults inheritance, the mode, the default backend and the binds are owned by the controller and are never amended.
+  The annotation has no effect when SSL passthrough is disabled.
+
+  Available on:  `configmap`
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource, with an optional lists merge mode suffix: append (default), prepend or override
+
+Example:
+
+```yaml
+cr-frontend-ssl: default/test:prepend
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
+
+##### `cr-frontend-stats`
+
+  References the Frontend custom resource that amends the stats frontend of the HAProxy configuration.
+
+  Available on:  `configmap`
+
+Possible values:
+
+- The annotation format is a path namespace/name to the custom resource
+
+Example:
+
+```yaml
+cr-frontend-stats: default/test
+```
+
+Related documentation:
+
+- [custom-resources.md](./custom-resources.md)
 
 <p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
 
@@ -1166,6 +1344,38 @@ haproxy.org/path-rewrite: |
 
 ***
 
+#### Prometheus
+
+- The prometheus endpoint is activated with the [--prometheus](controller.md#--prometheus) controller argument and listens on [--controller-port](controller.md#--controller-port).
+- More details in the [prometheus documentation](./prometheus.md).
+
+##### `prometheus-endpoint-auth-secret`
+
+  Enables basic authentication for the prometheus endpoint and selects the Kubernetes Secret that contains the authorized users and their passwords.
+  The Secret data should contain user credentials in the form of `username: encrypted password`, with passwords encrypted with a tool like `mkpasswd` (for example `mkpasswd -m SHA-256`), the same way as for the [auth-secret](#auth-secret) annotation.
+
+  Available on:  `configmap`
+
+  :information_source: The prometheus endpoint is enabled with the `--prometheus` controller argument and listens on the port set by `--controller-port`.
+
+Possible values:
+
+- The annotation format is a secret path namespace/secretName
+
+Example:
+
+```yaml
+prometheus-endpoint-auth-secret: haproxy-controller/prometheus-credentials
+```
+
+Related documentation:
+
+- [prometheus.md](./prometheus.md)
+
+<p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
+
+***
+
 #### Proxy Protocol
 
 ##### `proxy-protocol`
@@ -1532,6 +1742,10 @@ Example:
 haproxy.org/route-acl: cookie(staging) -m found
 
 ```
+
+Related documentation:
+
+- [canary-deployment.md](./canary-deployment.md)
 
 <p align='right'><a href='#available-annotations'>:arrow_up_small: back to top</a></p>
 

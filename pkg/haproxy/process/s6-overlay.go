@@ -14,6 +14,8 @@ import (
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 )
 
+// Deprecated: s6-overlay support is kept for external mode backward compatibility
+// and will be removed in a future release.
 type s6Control struct {
 	API               api.HAProxyClient
 	Env               env.Env
@@ -23,6 +25,7 @@ type s6Control struct {
 	logger            utils.Logger
 }
 
+// Deprecated: see gopherdControl and directControl for supported alternatives.
 func newS6Control(api api.HAProxyClient, env env.Env, osArgs utils.OSArgs) *s6Control {
 	sc := s6Control{
 		API:    api,

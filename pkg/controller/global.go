@@ -16,7 +16,6 @@ package controller
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 
 	"github.com/haproxytech/client-native/v6/models"
@@ -87,11 +86,10 @@ func (c *HAProxyController) globalCfg() {
 	// SetGlobal may inject a default log target into newLg, so assign it afterwards;
 	// otherwise the comparison misses it and triggers a reload on every sync.
 	newGlobal.LogTargetList = newLg
-	// The tune sections are allocated up front so the annotation and env handlers can
-	// write into them without a nil check. One that stayed empty has to go back to nil:
-	// the parsed configuration carries no such section, so an empty struct compares
-	// different from it and every sync would request a reload.
-	clearEmptyTuneOptions(newGlobal)
+	// client-native v6.4 diff no longer treats nil and empty struct pointers as equal,
+	// and empty tune options are not persisted, so normalize both sides before diffing.
+	normalizeTuneOptions(newGlobal)
+	normalizeTuneOptions(global)
 	diff := newGlobal.Diff(*global)
 	if len(diff) != 0 {
 		err := c.haproxy.GlobalPushConfiguration(*newGlobal)
@@ -107,13 +105,9 @@ func (c *HAProxyController) globalCfg() {
 	c.globalCfgSnipp()
 }
 
-func clearEmptyTuneOptions(global *models.Global) {
-	if global.TuneOptions != nil && reflect.ValueOf(*global.TuneOptions).IsZero() {
-		global.TuneOptions = nil
-	}
-	if global.TuneSslOptions != nil && reflect.ValueOf(*global.TuneSslOptions).IsZero() {
-		global.TuneSslOptions = nil
-	}
+func normalizeTuneOptions(global *models.Global) {
+	global.TuneOptions = utils.NilIfZero(global.TuneOptions)
+	global.TuneSslOptions = utils.NilIfZero(global.TuneSslOptions)
 }
 
 func (c *HAProxyController) globalCfgSnipp() {
@@ -227,8 +221,6 @@ func populateDefaultLocalBackendResources(k8sStore store.K8s, podNs string, defa
 		}
 		k8sStore.EventEndpoints(controllerNs, endpoints, nil)
 		logger.Debug("default backend event endpoints processed")
-	} else {
-		defaultLocalService.Annotations = k8sStore.ConfigMaps.Main.Annotations
 	}
 	return nil
 }

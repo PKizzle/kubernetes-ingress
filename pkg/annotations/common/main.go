@@ -34,7 +34,11 @@ func GetK8sPath(annotationName string, annotations ...map[string]string) (ns, na
 	if a == "" {
 		return ns, name, err
 	}
-	parts := strings.Split(a, "/")
+	return GetNamespaceAndName(a)
+}
+
+func GetNamespaceAndName(value string) (ns, name string, err error) {
+	parts := strings.Split(value, "/")
 	switch len(parts) {
 	case 1:
 		name = parts[0]
@@ -69,7 +73,6 @@ var DefaultValues = map[string]string{
 	"ssl-redirect-port":     "8443",
 	"ssl-passthrough":       "false",
 	"server-ssl":            "false",
-	"scale-server-slots":    "42",
 	"client-crt-optional":   "false",
 	"tls-alpn":              "h2,http/1.1",
 	"quic-alt-svc-max-age":  "60",

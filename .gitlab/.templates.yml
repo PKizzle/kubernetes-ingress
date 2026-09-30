@@ -1,11 +1,6 @@
 .kind_deployment:
-  stage: e2e-tests
   retry: 2
-  needs: ["diff", "tidy", "docker-build"]
-  rules:
-    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'
-    - if: "$CI_PROJECT_NAMESPACE != 'haproxy-controller' && $CI_PIPELINE_SOURCE == 'push'"
-    - if: $CI_PIPELINE_SOURCE == 'schedule'
+  needs: []
   image: $CI_REGISTRY_GO/docker:$DOCKER_VERSION-go$GO_VERSION
   services:
     - name: $CI_REGISTRY_GO/docker:$DOCKER_VERSION-dind
@@ -15,14 +10,14 @@
   tags:
     - go
   artifacts:
+    when: on_failure
     paths:
-      - tar
-    expire_in: 1 minutes
-    exclude:
-      - tar/*
+      - logs
+    expire_in: 1 week
   before_script:
+    # stacked clusters exhaust the kernel's default inotify budget
+    - sysctl -w fs.inotify.max_user_watches=1048576 fs.inotify.max_user_instances=8192 || echo "could not raise inotify limits"
     - docker login -u='$app' -p $CI_REGISTRY_TOKEN $CI_REGISTRY_GO
-    - docker load -i tar/k8sIC.tar
     - go version
     - go mod download &
     #- docker pull -q $CI_REGISTRY_GO/alpine:3
@@ -59,15 +54,21 @@
     - kubectl get pods -A
   after_script:
     - kubectl get pods -A
+    # keep enough state to explain a dead cluster
+    - |
+      if [ "$CI_JOB_STATUS" = "failed" ]; then
+        mkdir -p logs
+        kubectl get events -A --sort-by=.lastTimestamp > logs/events.log 2>&1 || true
+        kubectl -n kube-system logs -l k8s-app=kube-proxy --prefix --tail=-1 > logs/kube-proxy.log 2>&1 || true
+        kubectl -n kube-system logs -l k8s-app=kube-proxy --prefix --previous --tail=-1 > logs/kube-proxy-previous.log 2>&1 || true
+        kubectl -n kube-system logs -l k8s-app=kube-dns --prefix --tail=-1 > logs/coredns.log 2>&1 || true
+        kubectl -n local-path-storage logs -l app=local-path-provisioner --prefix --previous --tail=-1 > logs/local-path-previous.log 2>&1 || true
+        kubectl -n haproxy-controller logs -l run=haproxy-ingress --all-containers --prefix --tail=-1 > logs/ingress-controller.log 2>&1 || true
+      fi
     - kind delete cluster --name=dev
-  parallel:
-    matrix:
-      - TEST_PART: ["parallel", "https", "sequential-1", "sequential-2"]
   script:
-    - gotest --version
+    - go run ./cmd/gitlab-e2e-image
+    - docker load -i tar/k8sIC.tar
     - CI_ENV=gitlab deploy/tests/create.sh
     - kubectl get pods -A
-    - echo "running make -f Makefile.ci ci-e2e-$TEST_PART tests" && make -f Makefile.ci ci-e2e-$TEST_PART
-.kind_deployment_schedules:
-  extends: .kind_deployment
-  allow_failure: true
+    - echo "running $E2E_TAG tests" && make -f Makefile.ci ci-e2e
