@@ -44,6 +44,33 @@ func getConfigmapConfigSnippet(backendsWithNoConfigSnippets map[string]struct{},
 	return configmapCfgSnippetValue
 }
 
+// cfgSnippetDisabled is logged once per sync for every config snippet HAProxy refused to
+// parse. Such a snippet is dropped so the rest of the configuration can still load, which
+// leaves its backend running without whatever the snippet provided - forwarded headers, an
+// authentication gate, a health check - while the generated configuration looks complete,
+// since what is missing from it left no trace. The parse error itself is reported once, on
+// the sync that first rejected it, so it has long scrolled out of the logs by the time the
+// missing behaviour is noticed. Restating the condition for as long as it lasts is what
+// makes it findable.
+const cfgSnippetDisabled = "config snippet from %s '%s' is disabled because HAProxy refused to parse it, so backend " +
+	"'%s' runs without it. An unescaped '$' or backslash in a double-quoted argument is the usual cause: '$' starts " +
+	"environment variable expansion and a backslash starts an escape sequence, so a literal one has to be written " +
+	"'\\$' or '\\\\'"
+
+// describeSnippetOrigin names the resource an origin key refers to, so a warning points at
+// something that can be edited rather than at an internal key.
+func describeSnippetOrigin(origin string) (kind, name string) {
+	switch {
+	case strings.HasPrefix(origin, INGRESS_NAME_PREFIX):
+		return "ingress", strings.TrimPrefix(origin, INGRESS_NAME_PREFIX)
+	case strings.HasPrefix(origin, SERVICE_NAME_PREFIX):
+		return "service", strings.TrimPrefix(origin, SERVICE_NAME_PREFIX)
+	case strings.HasPrefix(origin, "configmap"):
+		return "configmap", origin
+	}
+	return "origin", origin
+}
+
 func updateConfigSnippet(api api.HAProxyClient, configmapCfgSnippetValue []string) error {
 	var errs []error
 	// Then we iterate over each backend
@@ -89,9 +116,11 @@ func updateConfigSnippet(api api.HAProxyClient, configmapCfgSnippetValue []strin
 		for _, origin := range originsWithPriority {
 			cfgData := cfgDataByOrigin[origin.origin]
 			if cfgData.disabled {
+				kind, name := describeSnippetOrigin(origin.origin)
+				logger.Warningf(cfgSnippetDisabled, kind, name, backend)
 				instance.ReloadIf(
 					cfgData.status == store.ADDED || cfgData.status == store.MODIFIED,
-					"config snippet from %s has been disabled", origin,
+					"config snippet from %s has been disabled", origin.origin,
 				)
 				continue
 			}
