@@ -13,7 +13,7 @@
 # limitations under the License.
 
 ARG GOPHERD_VERSION=1.3.0
-ARG HAPROXY_VERSION=3.5-dev7
+ARG HAPROXY_VERSION=3.5-dev9
 
 FROM haproxytech/haproxy-alpine:${HAPROXY_VERSION} AS builder-c
 RUN apk add --no-cache build-base gcc musl-dev
