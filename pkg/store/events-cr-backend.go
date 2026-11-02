@@ -20,10 +20,13 @@ import (
 
 func (k *K8s) EventBackendCR(namespace, name string, data *v3.Backend) bool {
 	ns := k.GetNamespace(namespace)
+	ref := CRRef{Kind: CRKindBackend, Namespace: namespace, Name: name}
 	if data == nil {
 		delete(ns.CRs.Backends, name)
+		k.forgetCR(ref)
 		return true
 	}
 	ns.CRs.Backends[name] = &data.Spec
+	k.trackCR(ref, data.Generation)
 	return true
 }
