@@ -54,6 +54,8 @@ Image can be run with arguments:
 | [`--localpeer-port`](#--localpeer-port) | `10000` |
 | [`--with-gopherd`](#--with-gopherd) |  |
 | [`--channel-size`](#--channel-size) | `600` |
+| [`--cr-rejection`](#--cr-rejection) | `set-aside` |
+| [`--disable-config-snippets`](#--disable-config-snippets) |  |
 | [`--disable-quic`](#--disable-quic) | `false` |
 | [`--quic-announce-port`](#--quic-announce-port) |  |
 | [`--quic-bind-port`](#--quic-bind-port) |  |
@@ -1002,6 +1004,49 @@ Example:
 
 ```yaml
 --channel-size=10000
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--cr-rejection`
+
+  What the controller does with a custom resource whose configuration HAProxy rejects.
+With set-aside, the resource is left out and the rest of the configuration is applied.
+With keep-config, HAProxy keeps its previous configuration until the resource is edited;
+use it when running without a resource is less safe than running with an outdated configuration.
+Both report the resource in the log and in the rejected custom resource gauge.
+
+Possible values:
+
+- set-aside `default`
+- keep-config
+
+Example:
+
+```yaml
+--cr-rejection=keep-config
+```
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--disable-config-snippets`
+
+  Allow to disable one or several of the following config snippets: backend, frontend, global.
+
+Possible values:
+
+- Comma separated list of the kind of config snippets to disable. Possible values in the list are
+- backend,frontend,global,all
+- If 'all' is present then all (backend, frontend, global) config snippets are disabled.
+
+Example:
+
+```yaml
+--disable-config-snippets=backend,frontend
 ```
 
 <p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>

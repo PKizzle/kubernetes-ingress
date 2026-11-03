@@ -125,6 +125,9 @@ func (c *HAProxyController) updateHAProxy() {
 	var err error
 	logger.Trace("HAProxy config sync started")
 	c.prometheusMetricsManager.UnsetUnableSyncGauge()
+	// Resources kept at their previous configuration are tried again on every sync;
+	// a refusal in this sync marks them again before the gauge is published.
+	c.store.ClearCRRejections()
 
 	err = c.haproxy.APIStartTransaction()
 	if err != nil {

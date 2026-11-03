@@ -145,3 +145,39 @@ func TestRejectedCRsListsOnlyDisabledResources(t *testing.T) {
 
 	require.Equal(t, map[CRRef]int64{{Kind: CRKindBackend, Namespace: "ns", Name: "bad"}: 2}, k.RejectedCRs())
 }
+
+func TestMarkCRRejectedKeepsTheResourceRendered(t *testing.T) {
+	k := NewK8sStore(utils.OSArgs{})
+	k.EventBackendCR("ns", "be", backendCR(1))
+
+	generation, ok := k.MarkCRRejected(backendRef)
+
+	require.True(t, ok)
+	require.EqualValues(t, 1, generation)
+	require.False(t, k.CRDisabled(backendRef))
+	require.Equal(t, map[CRRef]int64{backendRef: 1}, k.RejectedCRs())
+}
+
+func TestMarkCRRejectedClearsOnNewGeneration(t *testing.T) {
+	k := NewK8sStore(utils.OSArgs{})
+	k.EventBackendCR("ns", "be", backendCR(1))
+	k.MarkCRRejected(backendRef)
+
+	k.EventBackendCR("ns", "be", backendCR(2))
+
+	require.Empty(t, k.RejectedCRs())
+}
+
+func TestClearCRRejectionsKeepsSetAsideResources(t *testing.T) {
+	k := NewK8sStore(utils.OSArgs{})
+	k.EventBackendCR("ns", "be", backendCR(1))
+	k.EventBackendCR("ns", "other", &v3.Backend{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "other", Generation: 3}})
+	otherRef := CRRef{Kind: CRKindBackend, Namespace: "ns", Name: "other"}
+	k.MarkCRRejected(backendRef)
+	k.DisableCR(otherRef)
+
+	k.ClearCRRejections()
+
+	require.Equal(t, map[CRRef]int64{otherRef: 3}, k.RejectedCRs())
+	require.True(t, k.CRDisabled(otherRef))
+}

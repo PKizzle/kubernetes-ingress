@@ -22,12 +22,23 @@ import (
 // disableRejectedCRs disables the custom resources behind the sections HAProxy
 // rejected. dir holds the rejected configuration file.
 // Returns whether a resource was disabled, so the sync has to be replayed.
+//
+// With --cr-rejection=keep-config the resources are only reported: a frontend left
+// unamended can lose rules it must not run without, such as header removal, so
+// HAProxy keeps its previous configuration instead.
 func (c *HAProxyController) disableRejectedCRs(configErr error, dir string) (rerun bool) {
 	sections, err := annotations.SectionsInError(configErr, dir)
 	logger.Error(err)
 	for _, section := range sections {
 		ref, fromCR := c.store.SectionsFromCR[section.Key()]
 		if !fromCR {
+			continue
+		}
+		if c.osArgs.CRRejection == "keep-config" {
+			if generation, ok := c.store.MarkCRRejected(ref); ok {
+				logger.Errorf("%s generation %d rejected by HAProxy in section '%s': previous configuration kept until edited",
+					ref, generation, section.Key())
+			}
 			continue
 		}
 		generation, ok := c.store.DisableCR(ref)

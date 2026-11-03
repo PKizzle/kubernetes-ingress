@@ -485,6 +485,19 @@ image_arguments:
     default: 600
     version_min: "1.7"
     example: --channel-size=10000
+  - argument: --cr-rejection
+    description: |-
+      What the controller does with a custom resource whose configuration HAProxy rejects.
+      With set-aside, the resource is left out and the rest of the configuration is applied.
+      With keep-config, HAProxy keeps its previous configuration until the resource is edited;
+      use it when running without a resource is less safe than running with an outdated configuration.
+      Both report the resource in the log and in the rejected custom resource gauge.
+    values:
+      - set-aside
+      - keep-config
+    default: set-aside
+    version_min: "3.2"
+    example: --cr-rejection=keep-config
   - argument: --disable-config-snippets
     description: |-
       Allow to disable one or several of the following config snippets: backend, frontend, global.

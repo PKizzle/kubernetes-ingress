@@ -42,10 +42,13 @@ func (r CRRef) String() string {
 //
 // HAProxy validates the whole configuration at once, so a resource it rejects blocks
 // every other change until fixed. Disabled marks the stored Generation as rejected;
-// a new generation clears it so the resource gets retried once edited.
+// a new generation clears it so the resource gets retried once edited. Rejected marks
+// the stored generation as refused while it is still rendered, for controllers that
+// keep the previous configuration instead of setting the resource aside.
 type CRState struct {
 	Generation int64
 	Disabled   bool
+	Rejected   bool
 }
 
 // trackCR records the generation of a resource seen in an event.
@@ -59,6 +62,7 @@ func (k *K8s) trackCR(ref CRRef, generation int64) (reenabled bool) {
 	if state.Generation != generation {
 		reenabled = state.Disabled
 		state.Disabled = false
+		state.Rejected = false
 	}
 	state.Generation = generation
 	return reenabled
@@ -79,17 +83,38 @@ func (k *K8s) DisableCR(ref CRRef) (generation int64, ok bool) {
 	return state.Generation, true
 }
 
+// MarkCRRejected records that HAProxy refused the current generation of a custom
+// resource, without setting it aside. Returns that generation, and false for an
+// unknown resource.
+func (k *K8s) MarkCRRejected(ref CRRef) (generation int64, ok bool) {
+	state, known := k.CRStates[ref]
+	if !known {
+		return 0, false
+	}
+	state.Rejected = true
+	return state.Generation, true
+}
+
+// ClearCRRejections forgets the refusals recorded by MarkCRRejected. Resources set
+// aside with DisableCR stay disabled until edited.
+func (k *K8s) ClearCRRejections() {
+	for _, state := range k.CRStates {
+		state.Rejected = false
+	}
+}
+
 // CRDisabled tells whether the stored generation of a custom resource was rejected by HAProxy.
 func (k *K8s) CRDisabled(ref CRRef) bool {
 	state, known := k.CRStates[ref]
 	return known && state.Disabled
 }
 
-// RejectedCRs lists the custom resources currently set aside, with the rejected generation.
+// RejectedCRs lists the custom resources whose current generation HAProxy refused,
+// set aside or not, with that generation.
 func (k *K8s) RejectedCRs() map[CRRef]int64 {
 	rejected := map[CRRef]int64{}
 	for ref, state := range k.CRStates {
-		if state.Disabled {
+		if state.Disabled || state.Rejected {
 			rejected[ref] = state.Generation
 		}
 	}

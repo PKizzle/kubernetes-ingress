@@ -25,7 +25,7 @@ type RejectedCustomResource struct {
 type PrometheusMetricsManager struct {
 	unableToSyncGauge prometheus.Gauge
 
-	// custom resources set aside after HAProxy rejected them
+	// custom resources HAProxy rejected
 	rejectedCRGaugeVec *prometheus.GaugeVec
 
 	// reload
@@ -68,7 +68,7 @@ func New() PrometheusMetricsManager {
 		rejectedCRGauge := promauto.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "haproxy_rejected_custom_resource_generation",
-				Help: "The generation of a custom resource HAProxy rejected and the controller set aside, partitioned by kind, namespace and name; " +
+				Help: "The generation of a custom resource HAProxy rejected, set aside or kept at its previous configuration, partitioned by kind, namespace and name; " +
 					"the series disappears once the resource is edited or deleted",
 			},
 			[]string{"kind", "namespace", "name"},
