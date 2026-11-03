@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-ARG GOPHERD_VERSION=1.3.0
+ARG GOPHERD_VERSION=1.3.5
 ARG HAPROXY_VERSION=3.5-dev9
+
+FROM haproxytech/gopherd:${GOPHERD_VERSION} AS gopherd
 
 FROM haproxytech/haproxy-alpine:${HAPROXY_VERSION} AS builder-c
 RUN apk add --no-cache build-base gcc musl-dev
@@ -44,7 +46,6 @@ RUN gcc -O3 -std=c11 -pipe \
 # from the target platform, so a multi-arch build does not go through emulation.
 FROM --platform=${BUILDPLATFORM} golang:1.27-alpine AS builder
 ENV GOTOOLCHAIN=auto
-ARG GOPHERD_VERSION
 ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -57,12 +58,6 @@ RUN apk --no-cache add git openssh
 COPY /go.mod /src/go.mod
 COPY /go.sum /src/go.sum
 RUN cd /src && go mod download
-
-# A cross-compiled `go install` lands in $GOPATH/bin/$GOOS_$GOARCH rather than
-# $GOPATH/bin, and Go refuses the call outright when GOBIN is set, so resolve
-# the binary after the fact instead of pinning its directory.
-RUN go install -trimpath -ldflags="-s" github.com/haproxytech/gopherd@v${GOPHERD_VERSION} && \
-    install -D "$(find /go/bin -type f -name gopherd | head -1)" /out/gopherd
 
 COPY / /src
 
@@ -79,7 +74,7 @@ FROM haproxytech/haproxy-alpine:${HAPROXY_VERSION}
 COPY /fs /
 COPY --from=builder-c /src/libblock_secrets.so /usr/local/lib/libblock_secrets.so
 COPY --from=builder-c /src/haproxy_wrapper /usr/local/sbin/haproxy_wrapper
-COPY --from=builder /out/gopherd /usr/local/sbin/gopherd
+COPY --from=gopherd /usr/local/sbin/gopherd /usr/local/sbin/gopherd
 
 RUN apk --no-cache add socat openssl util-linux htop tzdata curl libcap && \
     rm -f /usr/local/bin/dataplaneapi /usr/bin/dataplaneapi /etc/haproxy/dataplaneapi.yml && \

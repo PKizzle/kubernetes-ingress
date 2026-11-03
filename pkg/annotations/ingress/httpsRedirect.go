@@ -37,6 +37,11 @@ func (a HTTPSRedirectAnn) GetName() string {
 }
 
 func (a HTTPSRedirectAnn) Process(k store.K8s, annotations ...map[string]string) error {
+	if common.IsSet(a.name, annotations...) {
+		utils.Once("deprecation-"+a.name, func() {
+			logger.Warningf("DEPRECATED: annotation %q will be removed in a future version", a.name)
+		})
+	}
 	input := common.GetValue(a.GetName(), annotations...)
 	if input == "" {
 		if a.name == "ssl-redirect" && tlsEnabled(a.parent.ingress) {

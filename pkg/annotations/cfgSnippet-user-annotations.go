@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations/validators"
-	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 )
 
 func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *CfgSnippet, validator *validators.Validator) error {
@@ -12,9 +11,6 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 	_, ok := cfgSnippet.frontendsCustom[a.frontend]
 	if !ok {
 		cfgSnippet.frontendsCustom[a.frontend] = map[string]*cfgData{}
-	}
-	if len(customAnnotations) == 0 {
-		return nil
 	}
 	// We have custom annotations, so we process them. in alphabetical order
 	// to avoid issues with the order of processing.
@@ -30,6 +26,7 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 		customAnnotations, filterValues,
 	)
 
+	seen := make(map[string]struct{}, len(keys))
 	for index, k := range keys {
 		customAnnotationValue := customAnnotations[k]
 		// If the custom annotation value is empty, we skip it.
@@ -57,13 +54,17 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 		}
 		if customAnnotationValue != "" {
 			result := ""
+			var err error
 			if prefix == "" {
-				var err error
 				result, err = validator.GetResult(k, customAnnotationValue, env)
 				if err != nil {
 					logger.Errorf("failed to get result for custom annotation '%s' for backend '%s': %s", k, a.backend, err.Error())
 					rdata = append(rdata, "# ERROR: "+strings.ReplaceAll(err.Error(), "\n", "\n  # "))
 				}
+			}
+			// A template may legitimately render nothing: treat that like an empty value.
+			if err == nil && result == "" {
+				continue
 			}
 			if strings.HasPrefix(result, "#") {
 				rdata = append(rdata, result)
@@ -71,16 +72,11 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 				rdata = append(rdata, prefix+result)
 			}
 		}
+		seen[origin] = struct{}{}
 		processConfigSnippetFrontendCustom(a.frontend, origin, rdata, len(keys)-index+1)
 	}
-	if len(keys) == 0 && len(cfgSnippet.frontendsCustom[a.frontend]) != 0 {
-		// go through cfgSnippet.frontendsCustom[a.frontend] and mark them as deleted
-		for _, value := range cfgSnippet.frontendsCustom[a.frontend] {
-			value.status = store.DELETED
-			value.value = []string{}
-			value.updated = []string{}
-		}
-	}
+	// Annotations that are no longer rendered must not keep their lines.
+	dropUnseen(cfgSnippet.frontendsCustom[a.frontend], seen)
 
 	return nil
 }
@@ -147,13 +143,17 @@ func processCustomAnnotationsBackend(customAnnotations map[string]string, a *Cfg
 		}
 		if customAnnotationValue != "" {
 			result := ""
+			var err error
 			if prefix == "" {
-				var err error
 				result, err = validator.GetResult(k, customAnnotationValue, env)
 				if err != nil {
 					logger.Errorf("failed to get result for custom annotation '%s' for backend '%s': %s", k, a.backend, err.Error())
 					rdata = append(rdata, "# ERROR: "+strings.ReplaceAll(err.Error(), "\n", "\n  # "))
 				}
+			}
+			// A template may legitimately render nothing: treat that like an empty value.
+			if err == nil && result == "" {
+				continue
 			}
 			if strings.HasPrefix(result, "#") {
 				rdata = append(rdata, result)

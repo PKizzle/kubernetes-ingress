@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -274,6 +275,44 @@ func UpdateGlobalCfgSnippet(api api.HAProxyClient) (updated []string, err error)
 	return updated, err
 }
 
+type originWithPriority struct {
+	origin        string
+	orderPriority int
+}
+
+// sortedOrigins orders annotation origins by descending orderPriority,
+// then by origin name, so rendered configuration does not depend on map order.
+func sortedOrigins(data map[string]*cfgData) []string {
+	originsWithPriority := make([]originWithPriority, 0, len(data))
+	for origin, cfgData := range data {
+		originsWithPriority = append(originsWithPriority, originWithPriority{origin: origin, orderPriority: cfgData.orderPriority})
+	}
+	slices.SortFunc(originsWithPriority, func(a, b originWithPriority) int {
+		if a.orderPriority == b.orderPriority {
+			return strings.Compare(a.origin, b.origin)
+		}
+		return b.orderPriority - a.orderPriority
+	})
+	origins := make([]string, len(originsWithPriority))
+	for i, o := range originsWithPriority {
+		origins[i] = o.origin
+	}
+	return origins
+}
+
+// dropUnseen marks the entries that were not rendered in this pass as deleted,
+// so their lines are removed instead of lingering after the value is gone.
+func dropUnseen(entries map[string]*cfgData, seen map[string]struct{}) {
+	for origin, entry := range entries {
+		if _, ok := seen[origin]; ok {
+			continue
+		}
+		entry.status = store.DELETED
+		entry.value = []string{}
+		entry.updated = []string{}
+	}
+}
+
 func UpdateFrontendCfgSnippet(api api.HAProxyClient, frontends ...string) (updated []string, err error) {
 	for _, ft := range frontends {
 		data, ok := cfgSnippet.frontends[ft]
@@ -284,10 +323,11 @@ func UpdateFrontendCfgSnippet(api api.HAProxyClient, frontends ...string) (updat
 		deleted := []string{}
 		if okCustom {
 			newData := make([]string, 0)
-			for k, v := range customData {
+			for _, origin := range sortedOrigins(customData) {
+				v := customData[origin]
 				if v.status == store.DELETED {
-					updated = append(updated, "DELETED: "+k)
-					deleted = append(deleted, k)
+					updated = append(updated, "DELETED: "+origin)
+					deleted = append(deleted, origin)
 					continue
 				}
 				newData = append(newData, v.value...)
