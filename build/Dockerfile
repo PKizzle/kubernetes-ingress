@@ -13,7 +13,7 @@
 # limitations under the License.
 
 ARG GOPHERD_VERSION=1.3.5
-ARG HAPROXY_VERSION=3.5-dev9
+ARG HAPROXY_VERSION=3.5-dev10
 
 FROM haproxytech/gopherd:${GOPHERD_VERSION} AS gopherd
 
