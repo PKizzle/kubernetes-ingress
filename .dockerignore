@@ -3,3 +3,4 @@
 .dockerignore
 build
 assets
+vendor
