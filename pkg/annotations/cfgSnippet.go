@@ -160,6 +160,18 @@ func (a *CfgSnippet) GetName() string {
 	return a.name
 }
 
+// snippetValue returns the first value set for a config snippet, as it is written.
+// A snippet is raw HAProxy configuration: it spans several lines and may hold comments,
+// both of which common.GetValue discards for the annotations it guards.
+func snippetValue(name string, annotations ...map[string]string) string {
+	for _, a := range annotations {
+		if val, ok := a[name]; ok {
+			return val
+		}
+	}
+	return ""
+}
+
 func (a *CfgSnippet) Process(k store.K8s, annotations ...map[string]string) error {
 	switch {
 	case a.frontend != "":
@@ -185,7 +197,7 @@ func (a *CfgSnippet) Process(k store.K8s, annotations ...map[string]string) erro
 			return nil
 		}
 		var data []string
-		input := common.GetValue(a.GetName(), annotations...)
+		input := snippetValue(a.GetName(), annotations...)
 		if input != "" {
 			data = strings.Split(strings.Trim(input, "\n"), "\n")
 		}
@@ -246,7 +258,7 @@ func (a *CfgSnippet) Process(k store.K8s, annotations ...map[string]string) erro
 			return nil
 		}
 		var data []string
-		input := common.GetValue(a.GetName(), annotations...)
+		input := snippetValue(a.GetName(), annotations...)
 		if input != "" {
 			data = strings.Split(strings.Trim(input, "\n"), "\n")
 		}
