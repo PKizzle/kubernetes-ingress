@@ -325,54 +325,49 @@ func dropUnseen(entries map[string]*cfgData, seen map[string]struct{}) {
 	}
 }
 
+// UpdateFrontendCfgSnippet hands each frontend its snippet lines: the custom annotations
+// first, then the frontend config snippet. It returns what changed since the previous
+// call, which is what makes the caller reload HAProxy.
 func UpdateFrontendCfgSnippet(api api.HAProxyClient, frontends ...string) (updated []string, err error) {
 	for _, ft := range frontends {
-		data, ok := cfgSnippet.frontends[ft]
-		customData, okCustom := cfgSnippet.frontendsCustom[ft]
-		if !ok && !okCustom {
+		snippet := cfgSnippet.frontends[ft]
+		customData := cfgSnippet.frontendsCustom[ft]
+		if snippet == nil && customData == nil {
 			continue
 		}
-		deleted := []string{}
-		if okCustom {
-			newData := make([]string, 0)
-			for _, origin := range sortedOrigins(customData) {
-				v := customData[origin]
-				if v.status == store.DELETED {
-					updated = append(updated, "DELETED: "+origin)
-					deleted = append(deleted, origin)
-					continue
-				}
-				newData = append(newData, v.value...)
-				updated = append(updated, v.updated...)
+		var value, changes []string
+		for _, origin := range sortedOrigins(customData) {
+			v := customData[origin]
+			if v.status == store.DELETED {
+				changes = append(changes, "DELETED: "+origin)
+				continue
 			}
-
-			if len(newData) > 0 {
-				newData = append(newData, "### custom annotations end ###")
-			}
-			if data != nil && len(data.value) > 0 {
-				data = &cfgData{value: append(newData, data.value...)}
-			} else {
-				data = &cfgData{value: newData}
-			}
+			value = append(value, v.value...)
+			changes = append(changes, v.updated...)
 		}
-		if len(deleted) == 0 && (data == nil || len(data.value) == 0) {
+		if len(value) > 0 {
+			value = append(value, "### custom annotations end ###")
+		}
+		// A change in the config snippet alone counts like one in a custom annotation.
+		if snippet != nil {
+			value = append(value, snippet.value...)
+			changes = append(changes, snippet.updated...)
+		}
+		// An emptied value is a change too: it is set once more, empty, so that the
+		// lines it held leave the frontend.
+		if len(value) == 0 && len(changes) == 0 {
 			continue
 		}
-		err = api.FrontendCfgSnippetSet(ft, data.value)
+		err = api.FrontendCfgSnippetSet(ft, value)
 		if err != nil {
 			return updated, err
 		}
-
-		if len(updated) == 0 {
-			continue
+		updated = append(updated, changes...)
+		if snippet != nil {
+			snippet.updated = nil
 		}
-
-		updated = append(updated, data.updated...)
-		data.updated = nil
-		cfgSnippet.frontends[ft] = data
-		for k, v := range cfgSnippet.frontendsCustom[ft] {
+		for _, v := range customData {
 			v.updated = nil
-			cfgSnippet.frontendsCustom[ft][k] = v
 		}
 	}
 	return updated, err
