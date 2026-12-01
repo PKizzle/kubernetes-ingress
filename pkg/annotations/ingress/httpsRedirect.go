@@ -36,7 +36,7 @@ func (a HTTPSRedirectAnn) GetName() string {
 	return a.name
 }
 
-func (a HTTPSRedirectAnn) Process(k store.K8s, annotations ...map[string]string) error {
+func (a HTTPSRedirectAnn) Process(k store.K8s, annotations ...map[string]string) (err error) {
 	if common.IsSet(a.name, annotations...) {
 		utils.Once("deprecation-"+a.name, func() {
 			logger.Warningf("DEPRECATED: annotation %q will be removed in a future version", a.name)
@@ -49,7 +49,7 @@ func (a HTTPSRedirectAnn) Process(k store.K8s, annotations ...map[string]string)
 			a.parent.redirect = &rules.RequestRedirect{SSLRedirect: true}
 			a.parent.rules.Add(a.parent.redirect)
 		}
-		return nil
+		return err
 	}
 
 	switch a.name {
@@ -59,34 +59,42 @@ func (a HTTPSRedirectAnn) Process(k store.K8s, annotations ...map[string]string)
 			return errBool
 		}
 		if !enable {
-			return nil
+			return err
 		}
 		// Enable HTTPS redirect
 		a.parent.redirect = &rules.RequestRedirect{SSLRedirect: true}
 		a.parent.rules.Add(a.parent.redirect)
-		return nil
+		return err
 	case "ssl-redirect-port":
 		if a.parent.redirect == nil {
-			return nil
+			return err
 		}
-		port, err := strconv.Atoi(input)
+		var port int
+		port, err = strconv.Atoi(input)
 		if err != nil {
 			return err
+		}
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("incorrect value '%s' in %s annotation: not a port number", input, a.name)
 		}
 		a.parent.redirect.RedirectPort = port
 	case "ssl-redirect-code":
 		if a.parent.redirect == nil {
-			return nil
+			return err
 		}
-		code, err := strconv.ParseInt(input, 10, 64)
+		var code int64
+		code, err = strconv.ParseInt(input, 10, 64)
 		if err != nil {
 			return err
 		}
+		if !validRedirectCode(code) {
+			return fmt.Errorf("incorrect value '%s' in %s annotation: HAProxy rejects the redirect code", input, a.name)
+		}
 		a.parent.redirect.RedirectCode = code
 	default:
-		return fmt.Errorf("unknown ssl-redirect annotation '%s'", a.name)
+		err = fmt.Errorf("unknown ssl-redirect annotation '%s'", a.name)
 	}
-	return nil
+	return err
 }
 
 func tlsEnabled(ingress *store.Ingress) bool {

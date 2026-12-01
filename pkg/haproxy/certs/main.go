@@ -33,8 +33,6 @@ type Certificates interface {
 	AddSecret(secret *store.Secret, secretType SecretType) (certPath string, err error)
 	// FrontCertsInuse returns true if a frontend certificate is configured.
 	FrontCertsInUse() bool
-	// Updated returns true if there is any updadted/created certificate
-	CertsUpdated() bool
 	// Refresh removes unused certs from HAProxyCertDir
 	RefreshCerts(api api.HAProxyClient)
 	// Clean cleans certificates state
@@ -43,11 +41,10 @@ type Certificates interface {
 }
 
 type cert struct {
-	name    string
-	path    string
-	inUse   bool
-	updated bool
-	ca      bool
+	name  string
+	path  string
+	inUse bool
+	ca    bool
 }
 
 type SecretType int
@@ -168,10 +165,12 @@ func (c *certs) updateRuntime(filename string, payload []byte, isCa bool) (bool,
 	entryCreate := c.client.CertEntryCreate
 	entrySet := c.client.CertEntrySet
 	entryCommit := c.client.CertEntryCommit
+	entryAbort := c.client.CertEntryAbort
 	if isCa {
 		entryCreate = c.client.CertAuthEntryCreate
 		entrySet = c.client.CertAuthEntrySet
 		entryCommit = c.client.CertAuthEntryCommit
+		entryAbort = c.client.CertAuthEntryAbort
 		certType = "ca"
 	}
 
@@ -201,7 +200,7 @@ func (c *certs) updateRuntime(filename string, payload []byte, isCa bool) (bool,
 	err = entryCommit(filename)
 	if err != nil {
 		// Abort transaction
-		errAbort := c.client.CertEntryAbort(filename)
+		errAbort := entryAbort(filename)
 		// If error, just log it
 		// a Reload will follow, transaction will be gone no matter what
 		if errAbort != nil {
@@ -213,7 +212,7 @@ func (c *certs) updateRuntime(filename string, payload []byte, isCa bool) (bool,
 	updated = true
 	utils.GetLogger().Debugf("`commit ssl %s` ok [%s]", certType, filename)
 
-	if !alreadyExists && !isCa {
+	if !alreadyExists && dirKindOf(filepath.Dir(filename)) == dirCrtList {
 		dirPath := filepath.Dir(filename)
 		err = c.client.CrtListEntryAdd(dirPath,
 			runtime.CrtListEntry{
@@ -253,19 +252,15 @@ func (c *certs) deleteRuntime(crtList, filename string) error {
 func (c *certs) CleanCerts() {
 	for i := range c.frontend {
 		c.frontend[i].inUse = false
-		c.frontend[i].updated = false
 	}
 	for i := range c.backend {
 		c.backend[i].inUse = false
-		c.backend[i].updated = false
 	}
 	for i := range c.ca {
 		c.ca[i].inUse = false
-		c.ca[i].updated = false
 	}
 	for i := range c.TCPCR {
 		c.TCPCR[i].inUse = false
-		c.TCPCR[i].updated = false
 	}
 }
 
@@ -286,16 +281,37 @@ func (c *certs) RefreshCerts(api api.HAProxyClient) {
 	c.refreshCerts(c.TCPCR, env.TCPCRDir)
 }
 
-func (c *certs) CertsUpdated() (reload bool) {
-	for _, certs := range []map[string]*cert{c.frontend, c.backend, c.ca, c.TCPCR} {
-		for _, crt := range certs {
-			if crt.updated {
-				logger.Debugf("Secret '%s' was updated", crt.name)
-				reload = true
-			}
-		}
+// dirKind tells how the generated configuration references the certificates a
+// directory holds, and therefore how the runtime API can remove one.
+type dirKind int
+
+const (
+	// dirFiles: the configuration names each certificate file, as "crt <file>"
+	// for the bind of a TCP custom resource or "ssl crt <file>" for the client
+	// certificate of a backend. No crt-list exists for them, and the runtime
+	// API refuses to delete a certificate the configuration still names, so a
+	// reload loading a configuration without it is the only way to drop it.
+	dirFiles dirKind = iota
+	// dirCrtList: the whole directory is handed to "crt", which HAProxy exposes
+	// as a crt-list: the one container the runtime API can add entries to and
+	// delete entries from, without a reload.
+	dirCrtList
+	// dirCAFiles: CA files, referenced as "ca-file <file>". They have their own
+	// runtime commands, and deleting one requires it to be unused.
+	dirCAFiles
+)
+
+// dirKindOf maps a certificate directory to the way the generated configuration
+// references what it holds.
+func dirKindOf(dir string) dirKind {
+	switch dir {
+	case env.FrontendDir:
+		return dirCrtList
+	case env.CaDir:
+		return dirCAFiles
+	default:
+		return dirFiles
 	}
-	return reload
 }
 
 func (c *certs) refreshCerts(certs map[string]*cert, certDir string) {
@@ -320,13 +336,35 @@ func (c *certs) refreshCerts(certs map[string]*cert, certDir string) {
 			continue
 		}
 		if !crtOk || !crt.inUse {
-			err := c.deleteRuntime(certDir, filename)
-			if err != nil {
-				instance.Reload("Runtime delete of cert file '%s' failed : %s", filename, certErrorForLog(err))
-			} else {
-				utils.GetLogger().Debugf("Runtime delete of cert ok [%s]", filename)
+			// The certificate is not referenced by the configuration anymore.
+			switch dirKindOf(certDir) {
+			case dirCrtList:
+				// The directory is the crt-list of a bind: the runtime API detaches
+				// the certificate from the frontends, no reload is needed for it.
+				err := c.deleteRuntime(certDir, filename)
+				if err != nil {
+					instance.Reload("Runtime delete of cert file '%s' failed : %s", filename, certErrorForLog(err))
+				} else {
+					utils.GetLogger().Debugf("Runtime delete of cert ok [%s]", filename)
+				}
+			case dirCAFiles:
+				// A CA file has its own commands, and the runtime API only accepts
+				// an unused one: while a bind names it, the reload which loads the
+				// configuration without it is what drops the entry. A failure
+				// here is expected and must not ask for a reload.
+				caFile := path.Join(certDir, filename)
+				if err := c.client.CertAuthEntryDelete(caFile); err != nil {
+					utils.GetLogger().Debugf("Runtime delete of CA file '%s' left to the reload: %s", filename, certErrorForLog(err))
+				} else {
+					utils.GetLogger().Debugf("Runtime delete of CA file ok [%s]", filename)
+				}
+			case dirFiles:
+				// The configuration names the certificate file itself: no runtime
+				// command can detach it, only the reload which loads a
+				// configuration that does not name it.
 			}
-			fs.AddDelayedFunc(filename, func() {
+			// Full path: directories share file names, and writes use the same key.
+			fs.AddDelayedFunc(path.Join(certDir, filename), func() {
 				logger.Error(os.Remove(path.Join(certDir, filename)))
 			})
 			delete(certs, certName)
@@ -334,7 +372,7 @@ func (c *certs) refreshCerts(certs map[string]*cert, certDir string) {
 	}
 }
 
-func (c *certs) writeSecret(secret *store.Secret, cert *cert, isCa bool) error {
+func (c *certs) writeSecret(secret *store.Secret, cert *cert, isCa bool) (err error) {
 	var crtValue, keyValue []byte
 	var crtOk, keyOk, pemOk bool
 	var certPath string
@@ -345,7 +383,7 @@ func (c *certs) writeSecret(secret *store.Secret, cert *cert, isCa bool) error {
 		}
 		cert.path += ".pem"
 		content := certContent([]byte(""), crtValue)
-		return c.writeCert(cert, cert.path, content, isCa)
+		return c.writeCert(cert.path, content, isCa)
 	}
 	for _, k := range []string{"tls", "rsa", "ecdsa", "dsa"} {
 		keyValue, keyOk = secret.Data[k+".key"]
@@ -358,7 +396,8 @@ func (c *certs) writeSecret(secret *store.Secret, cert *cert, isCa bool) error {
 				certPath = fmt.Sprintf("%s.%s", certPath, k)
 			}
 			content := certContent(keyValue, crtValue)
-			if err := c.writeCert(cert, certPath, content, isCa); err != nil {
+			err = c.writeCert(certPath, content, isCa)
+			if err != nil {
 				return err
 			}
 		}
@@ -370,7 +409,7 @@ func (c *certs) writeSecret(secret *store.Secret, cert *cert, isCa bool) error {
 	return nil
 }
 
-func (c *certs) writeCert(cert *cert, filename string, content []byte, isCa bool) error {
+func (c *certs) writeCert(filename string, content []byte, isCa bool) error {
 	fs.Writer.Write(func() {
 		if _, err := os.Stat(filename); err != nil {
 			// If file does not exist, contrary to the map files, it's not working to create an empty file.
@@ -393,8 +432,8 @@ func (c *certs) writeCert(cert *cert, filename string, content []byte, isCa bool
 		if err != nil {
 			instance.Reload("Runtime update of cert file '%s' failed : %s", filename, certErrorForLog(err))
 		} else if updated {
+			// The runtime API applied it, so no reload is needed.
 			utils.GetLogger().Debugf("Runtime update of cert ok [%s]", filename)
-			cert.updated = true
 		}
 
 		// In runtime failed or did succeed, it needs to be written on disk.

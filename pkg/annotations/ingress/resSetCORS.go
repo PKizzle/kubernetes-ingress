@@ -41,7 +41,7 @@ func (a ResSetCORSAnn) GetName() string {
 	return a.name
 }
 
-func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) error {
+func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) (err error) {
 	if common.IsSet(a.name, annotations...) {
 		utils.Once("deprecation-"+a.name, func() {
 			logger.Warningf("DEPRECATED: annotation %q will be removed in a future version", a.name)
@@ -54,12 +54,10 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 
 	switch a.name {
 	case "cors-enable":
-		enabled, err := utils.GetBoolValue(input, "cors-enable")
-		if err != nil {
-			return err
-		}
+		var enabled bool
+		enabled, err = utils.GetBoolValue(input, "cors-enable")
 		if !enabled {
-			return nil
+			return err
 		}
 		// SetVar rule to capture Origin header
 		a.parent.rules.Add(&rules.ReqSetVar{
@@ -70,11 +68,19 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 		a.parent.acl = fmt.Sprintf("{ var(txn.%s) -m found }", corsVarName)
 	case "cors-allow-origin":
 		if a.parent.acl == "" {
-			return nil
+			return err
+		}
+		input = strings.TrimSpace(input)
+		// A leading '-' is an ACL flag that can swallow the closing brace.
+		if word, ok := common.UnquotedWord(input); !ok || word == "{" || word == "}" || strings.HasPrefix(word, "-") {
+			return fmt.Errorf("incorrect value in %s annotation: expected one regex token", a.name)
 		}
 		// Access-Control-Allow-Origin = *
 		origin := "*"
 		if input != "*" {
+			if !common.ValidRegex(common.RegexACL, input) {
+				return fmt.Errorf("incorrect value in %s annotation: HAProxy rejects the regex", a.name)
+			}
 			// Access-Control-Allow-Origin = <origin>
 			// only origins in the annotation
 			a.parent.acl = fmt.Sprintf("{ var(txn.%s) -m reg %s }", corsVarName, input)
@@ -89,7 +95,7 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 		})
 	case "cors-allow-methods":
 		if a.parent.acl == "" {
-			return nil
+			return err
 		}
 		if input != "*" {
 			input = strings.Join(strings.Fields(input), "") // strip spaces
@@ -111,9 +117,19 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 		})
 	case "cors-allow-headers":
 		if a.parent.acl == "" {
-			return nil
+			return err
 		}
 		input = strings.Join(strings.Fields(input), "") // strip spaces
+		for _, header := range strings.Split(input, ",") {
+			if !common.ValidHeaderName(header) || strings.ContainsAny(header, "'$#") {
+				return fmt.Errorf("incorrect header name in %s annotation", a.name)
+			}
+		}
+		// A header name may hold '%', which starts a format expression.
+		if strings.ContainsRune(input, '%') &&
+			!common.ValidRule(common.FrontendRule, "http-after-response set-header Access-Control-Allow-Headers "+common.EnsureQuoted(input)) {
+			return fmt.Errorf("incorrect header name in %s annotation: HAProxy rejects the value", a.name)
+		}
 		a.parent.rules.Add(rules.SetHdr{
 			HdrName:       "Access-Control-Allow-Headers",
 			HdrFormat:     common.EnsureQuoted(input),
@@ -123,9 +139,10 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 		})
 	case "cors-max-age":
 		if a.parent.acl == "" {
-			return nil
+			return err
 		}
-		duration, err := utils.ParseTime(input)
+		var duration *int64
+		duration, err = utils.ParseTime(input)
 		if err != nil {
 			return err
 		}
@@ -142,7 +159,7 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 		})
 	case "cors-allow-credentials":
 		if a.parent.acl == "" || input != "true" {
-			return nil
+			return err
 		}
 		a.parent.rules.Add(&rules.SetHdr{
 			HdrName:       "Access-Control-Allow-Credentials",
@@ -153,13 +170,13 @@ func (a ResSetCORSAnn) Process(k store.K8s, annotations ...map[string]string) er
 		})
 	case "cors-respond-to-options":
 		if a.parent.acl == "" || input != "true" {
-			return nil
+			return err
 		}
 		a.parent.rules.Add(&rules.ReqReturnStatus{
 			StatusCode: 204,
 		})
 	default:
-		return fmt.Errorf("unknown cors annotation '%s'", a.name)
+		err = fmt.Errorf("unknown cors annotation '%s'", a.name)
 	}
-	return nil
+	return err
 }

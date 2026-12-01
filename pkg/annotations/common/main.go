@@ -3,17 +3,59 @@ package common
 import (
 	"errors"
 	"strings"
+
+	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
 )
 
+var logger = utils.GetLogger()
+
+// multiLineAnnotations are the annotations whose value is split into lines.
+var multiLineAnnotations = map[string]struct{}{
+	"path-rewrite":        {},
+	"request-capture":     {},
+	"request-set-header":  {},
+	"response-set-header": {},
+	"syslog-server":       {},
+}
+
 // GetValue returns value by checking in multiple annotations.
+// A value holding '#' is discarded for every annotation: HAProxy starts a
+// comment there even mid-token, which would absorb the scope condition
+// appended after the rule. A value holding CR or LF is discarded for
+// annotations that take a single line.
 func GetValue(annotationName string, annotations ...map[string]string) string {
 	for _, a := range annotations {
 		val, ok := a[annotationName]
-		if ok {
-			return val
+		if !ok {
+			continue
 		}
+		if HasCommentChar(val) {
+			logger.Warningf("annotation %q: '#' is not allowed, value discarded", annotationName)
+			return DefaultValues[annotationName]
+		}
+		if _, multiLine := multiLineAnnotations[annotationName]; !multiLine && HasControlChar(val) {
+			logger.Warningf("annotation %q: control character is not allowed, value discarded", annotationName)
+			return DefaultValues[annotationName]
+		}
+		return val
 	}
 	return DefaultValues[annotationName]
+}
+
+// HasCommentChar reports whether s holds '#'; HAProxy starts a comment there
+// even mid-token, which would absorb the scope condition appended after it.
+func HasCommentChar(s string) bool {
+	return strings.ContainsRune(s, '#')
+}
+
+// HasControlChar reports whether s holds a control character.
+func HasControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // IsSet reports whether the annotation is explicitly present, ignoring DefaultValues.

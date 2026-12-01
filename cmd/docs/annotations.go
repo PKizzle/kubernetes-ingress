@@ -53,6 +53,18 @@ var tableFooter = `
 > - global  annotations can only be used in Configmap
 > - ingress annotations can be used in Ingress and ConfigMap (to configure all ingress resources in use)
 > - service annotations can be used in Service, Ingress (to configure all services used in Ingress) and ConfigMap (to configure all services in use)
+>
+> Annotation values cannot contain ` + "`#`" + `.
+> Single-line values containing control characters fall back to their defaults.
+> Invalid access-control lists deny access instead.
+>
+> The controller asks HAProxy to check expressions, regular expressions, status codes and timers before it uses them.
+> It ignores an annotation when HAProxy rejects its value, and logs a warning.
+> HAProxy checks each value alone. A value cannot name a backend, a stick table or a userlist.
+>
+> Ingress and Service values cannot read the environment, read local files or change variables.
+> The controller ignores a value that uses ` + "`env`, a `map` converter, `set-var`, `unset-var` or `dump_all_vars`" + `.
+> ConfigMap values can use them.
 
 
 ### Options

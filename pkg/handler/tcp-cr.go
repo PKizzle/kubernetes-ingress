@@ -241,15 +241,27 @@ func applyFrontendOverride(namespace string, fe *models.Frontend) {
 	}
 	// LogFormat
 	format := strings.TrimSpace(fe.LogFormat)
-	if format != "" {
-		fe.LogFormat = "'" + strings.TrimSpace(fe.LogFormat) + "'"
+	if !validLogFormat(format) {
+		logger.Errorf("TCP custom resource frontend %s: log format holds a quote or a control character, ignoring it", fe.Name)
+		format = ""
 	}
+	fe.LogFormat = format
+	if format != "" {
+		fe.LogFormat = "'" + format + "'"
+	}
+}
+
+// validLogFormat reports whether format stays one single-quoted word.
+// A quote would end the word early, and a line break would start a new line.
+func validLogFormat(format string) bool {
+	return !strings.ContainsFunc(format, func(r rune) bool {
+		return r == '\'' || (r < 0x20 && r != '\t') || r == 0x7f
+	})
 }
 
 func (handler TCPCustomResource) applyBindOverride(ctx tcpcontext, bind *models.Bind, owner rc.Owner) {
 	if bind.Ssl {
 		// Does a secret with bind.SSlCertificate exists ?
-		secretManager := secret.NewManager(ctx.k, ctx.h)
 		certName := bind.SslCertificate
 		// It might contain: a secret name (same namespace as the TCP CR) or a folder or a file.
 		// If the a secret with the bind.SSlCertificate name is found in the same namespace as the TCP CR:
@@ -262,8 +274,15 @@ func (handler TCPCustomResource) applyBindOverride(ctx tcpcontext, bind *models.
 				OwnerType:  secret.OWNERTYPE_TCP_CR,
 				OwnerName:  string(owner.Key()),
 			}
-			secretManager.Store(sec)
-			bind.SslCertificate = ctx.h.Certs.TCPCRDir + fmt.Sprintf("/%s_%s", ctx.namespace, certName) + ".pem"
+			certPath, err := secret.Add(ctx.k, ctx.h.Certificates, sec)
+			if err != nil {
+				// Do not point the bind at the internal path of a certificate that was not
+				// written: HAProxy refuses the whole configuration when the file is missing.
+				// The value stays as the resource declared it, so the failure names it.
+				logger.Errorf("TCP custom resource %s: %s", owner.Key(), err)
+				return
+			}
+			bind.SslCertificate = certPath
 		}
 		// If not a secret name
 		// We take what ever is in bind.SslCertificate and use it (it it's a file, it has to be the complete path to the file)

@@ -21,7 +21,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 
 	//nolint:gosec
@@ -153,13 +152,10 @@ func main() {
 	eventChan := make(chan k8ssync.SyncDataEvent, chanSize)
 	stop := make(chan struct{})
 
-	publishService := getNamespaceValue(osArgs.PublishService)
-
 	s := store.NewK8sStore(osArgs)
 	k := k8s.New(
 		osArgs,
 		s.NamespacesAccess.Whitelist,
-		publishService,
 	)
 
 	if osArgs.Test {
@@ -248,7 +244,7 @@ func logInfo(logger utils.Logger, osArgs utils.OSArgs) bool {
 		logger.Printf("Disabling config snippets for [%s]", osArgs.DisableConfigSnippets)
 	}
 	if osArgs.DisableDelayedWritingOnlyIfReload {
-		logger.Print("Disabling the delayed writing of files to disk only in case of haproxy reload (write to disk even if no reload)")
+		logger.Warning("--disable-writing-only-if-reload is DEPRECATED and has no effect: files are always written to disk")
 	}
 	logger.Debugf("Kubernetes Informers resync period: %s", osArgs.CacheResyncPeriod.String())
 	logger.Printf("Controller initial sync period: %s", osArgs.InitialSyncPeriod.String())
@@ -266,16 +262,4 @@ func logInfo(logger utils.Logger, osArgs utils.OSArgs) bool {
 	logger.Error(err)
 	logger.Printf("Running on %s", hostname)
 	return false
-}
-
-func getNamespaceValue(name string) *utils.NamespaceValue {
-	parts := strings.Split(name, "/")
-	var result *utils.NamespaceValue
-	if len(parts) == 2 {
-		result = &utils.NamespaceValue{
-			Namespace: parts[0],
-			Name:      parts[1],
-		}
-	}
-	return result
 }

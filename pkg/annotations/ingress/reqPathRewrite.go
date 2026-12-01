@@ -23,7 +23,7 @@ func (a *ReqPathRewrite) GetName() string {
 	return a.name
 }
 
-func (a *ReqPathRewrite) Process(k store.K8s, annotations ...map[string]string) error {
+func (a *ReqPathRewrite) Process(k store.K8s, annotations ...map[string]string) (err error) {
 	if common.IsSet(a.name, annotations...) {
 		utils.Once("deprecation-"+a.name, func() {
 			logger.Warningf("DEPRECATED: annotation %q will be removed in a future version", a.name)
@@ -31,10 +31,18 @@ func (a *ReqPathRewrite) Process(k store.K8s, annotations ...map[string]string) 
 	}
 	input := strings.TrimSpace(common.GetValue(a.GetName(), annotations...))
 	if input == "" {
-		return nil
+		return err
 	}
 	for _, rule := range strings.Split(input, "\n") {
 		parts := strings.Fields(strings.TrimSpace(rule))
+		for _, part := range parts {
+			if _, ok := common.UnquotedWord(part); !ok {
+				return fmt.Errorf("incorrect value '%s' in %s annotation", part, a.GetName())
+			}
+			if keyword := common.TenantRestrictedKeyword(a.GetName(), part, annotations...); keyword != "" {
+				return fmt.Errorf("incorrect value '%s' in %s annotation: '%s' is not allowed", part, a.GetName(), keyword)
+			}
+		}
 
 		var rewrite *rules.ReqPathRewrite
 		switch len(parts) {
@@ -44,6 +52,9 @@ func (a *ReqPathRewrite) Process(k store.K8s, annotations ...map[string]string) 
 				PathFmt:   parts[0],
 			}
 		case 2:
+			if !common.ValidRegex(common.RegexReplacePath, parts[0]) {
+				return fmt.Errorf("incorrect value '%s' in %s annotation: HAProxy rejects the regex", parts[0], a.GetName())
+			}
 			rewrite = &rules.ReqPathRewrite{
 				PathMatch: parts[0],
 				PathFmt:   parts[1],
@@ -53,5 +64,5 @@ func (a *ReqPathRewrite) Process(k store.K8s, annotations ...map[string]string) 
 		}
 		a.rules.Add(rewrite)
 	}
-	return nil
+	return err
 }
