@@ -114,3 +114,28 @@ func TestConfigSnippetValueIsRefusedElsewhere(t *testing.T) {
 		require.Empty(t, common.GetValue("set-host", annotations))
 	}
 }
+
+// A backend snippet on an Ingress, shaped like an auth gate: comment lines, an empty
+// comment, quoted strings and a JSON path, across several lines.
+const ingressBackendSnippetWithComments = `option forwardfor if-none
+# Never let a client assert a reverse-proxy identity.
+http-request del-header X-WEBAUTH-USER
+#
+acl ak_session req.cook(authentik_session),jwt_payload_query('$.authenticated') -m bool
+http-request return status 200 content-type "text/html" string "<!doctype html><title>Signed out</title>" if METH_GET { path /autologout }
+`
+
+func TestIngressBackendConfigSnippetIsReadVerbatim(t *testing.T) {
+	InitCfgSnippet()
+	t.Cleanup(InitCfgSnippet)
+
+	ingress := &store.Ingress{IngressCore: store.IngressCore{Namespace: "gitea", Name: "gitea"}}
+	opts := ConfigSnippetOptions{Name: "backend-config-snippet", Backend: utils.Ptr("gitea_svc_http"), Ingress: ingress}
+	ingressAnnotations := map[string]string{opts.Name: ingressBackendSnippetWithComments}
+	// Service, Ingress and ConfigMap annotations, in the order the controller passes them.
+	require.NoError(t, NewCfgSnippet(opts).Process(store.K8s{}, map[string]string{}, ingressAnnotations, map[string]string{}))
+
+	rendered := cfgSnippet.backends["gitea_svc_http"][INGRESS_NAME_PREFIX+"gitea/gitea"].value
+	// The first line is the origin comment the controller adds.
+	require.Equal(t, snippetLines(ingressBackendSnippetWithComments), rendered[1:])
+}
