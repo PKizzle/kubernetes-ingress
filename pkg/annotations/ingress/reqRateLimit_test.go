@@ -338,3 +338,53 @@ func TestReqRateLimit_DefaultPeriod(t *testing.T) {
 	assert.Equal(t, "RateLimit-1000", reqRateLimit.track.TableName)
 	assert.Equal(t, int64(1000), *reqRateLimit.track.TablePeriod)
 }
+
+func TestReqRateLimitIPv6Prefix(t *testing.T) {
+	tests := []struct {
+		configMap string
+		ingress   string
+		wantKey   string
+		wantErr   bool
+	}{
+		{wantKey: "src"},
+		{configMap: "128", wantKey: "src"},
+		{configMap: "64", wantKey: "src,ipmask(32,64)"},
+		{configMap: "1", wantKey: "src,ipmask(32,1)"},
+		{ingress: "64", wantKey: "src"},
+		{configMap: "0", wantKey: "src", wantErr: true},
+		{configMap: "129", wantKey: "src", wantErr: true},
+		{configMap: "/64", wantKey: "src", wantErr: true},
+		{configMap: "64k", wantKey: "src", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run("configmap="+tt.configMap+",ingress="+tt.ingress, func(t *testing.T) {
+			cm := map[string]string{"rate-limit-requests": "10"}
+			if tt.configMap != "" {
+				cm["rate-limit-ipv6-prefix"] = tt.configMap
+			}
+			ing := map[string]string{}
+			if tt.ingress != "" {
+				ing["rate-limit-ipv6-prefix"] = tt.ingress
+			}
+			k := store.K8s{ConfigMaps: store.ConfigMaps{Main: &store.ConfigMap{Annotations: cm}}}
+			rateLimit := NewReqRateLimit(&rules.List{}, newRecordingMaps())
+			require.NoError(t, rateLimit.NewAnnotation("rate-limit-requests").Process(k, ing, cm))
+			err := rateLimit.NewAnnotation("rate-limit-ipv6-prefix").Process(k, ing, cm)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantKey, rateLimit.track.TrackKey)
+		})
+	}
+}
+
+// Without rate-limit-requests there is nothing to key, so the prefix alone is not an error.
+func TestReqRateLimitIPv6PrefixWithoutLimit(t *testing.T) {
+	cm := map[string]string{"rate-limit-ipv6-prefix": "64"}
+	k := store.K8s{ConfigMaps: store.ConfigMaps{Main: &store.ConfigMap{Annotations: cm}}}
+	rateLimit := NewReqRateLimit(&rules.List{}, newRecordingMaps())
+	require.NoError(t, rateLimit.NewAnnotation("rate-limit-ipv6-prefix").Process(k, cm))
+	assert.Nil(t, rateLimit.track)
+}

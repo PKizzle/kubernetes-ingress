@@ -64,6 +64,7 @@ more info about custom annotations can be found in [annotations-custom.md](annot
 | [rate-limit-status-code](#rate-limit) | string | "403" |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [rate-limit-requests](#rate-limit) | number |  |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [rate-limit-size](#rate-limit) | string | "100k" | rate-limit |:large_blue_circle:|:large_blue_circle:|:white_circle:|
+| [rate-limit-ipv6-prefix](#rate-limit) | number | 128 |  |:large_blue_circle:|:white_circle:|:white_circle:|
 | [rate-limit-whitelist](#rate-limit) | IPs/CIDRs or pattern file |  |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [request-capture](#request-capture) | [sample expression](#sample-expression) |  |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
 | [request-capture-len](#request-capture) | number | 128 |  |:large_blue_circle:|:large_blue_circle:|:white_circle:|
@@ -1542,6 +1543,32 @@ Example:
 
 ```yaml
 rate-limit-size: 1000000
+```
+
+##### `rate-limit-ipv6-prefix`
+
+  Sets the prefix length by which IPv6 clients are counted for rate limiting. IPv4 clients are always counted per address.
+
+  Available on:  `configmap`
+
+  :information_source: A subscriber line usually gets a whole /64 (or larger) and can change addresses within it at will, so counting per address lets one client multiply its limit. With `64`, every address of one /64 shares a counter.
+
+  :information_source: On a network where many clients share one /64, such as a LAN behind the controller, every device in it is counted as one client. Keep `128` there.
+
+  :information_source: The tables hold the masked key, so `show table` lists one entry per network. `rate-limit-whitelist` still matches the client's own address, but the requests of a whitelisted address still count towards its network.
+
+  :information_source: Changing the value replaces the tracking rule and reloads HAProxy. IPv6 clients then start from zero under their new key; IPv4 counters carry over.
+
+  :information_source: An invalid value is logged and clients are counted per address.
+
+Possible values:
+
+- An integer from 1 to 128; Defaults to 128 (per address)
+
+Example:
+
+```yaml
+rate-limit-ipv6-prefix: "64"
 ```
 
 ##### `rate-limit-whitelist`

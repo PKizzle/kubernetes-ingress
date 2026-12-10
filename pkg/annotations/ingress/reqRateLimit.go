@@ -42,6 +42,12 @@ func (a ReqRateLimitAnn) GetName() string {
 }
 
 func (a ReqRateLimitAnn) Process(k store.K8s, annotations ...map[string]string) (err error) {
+	if a.name == "rate-limit-ipv6-prefix" {
+		if k.ConfigMaps.Main == nil {
+			return nil
+		}
+		return a.parent.setIPv6Prefix(k.ConfigMaps.Main.Annotations[a.name])
+	}
 	if common.IsSet(a.name, annotations...) {
 		utils.Once("deprecation-"+a.name, func() {
 			logger.Warningf("DEPRECATED: annotation %q will be removed in a future version", a.name)
@@ -154,6 +160,23 @@ func (a ReqRateLimitAnn) Process(k store.K8s, annotations ...map[string]string) 
 		err = fmt.Errorf("unknown rate-limit annotation '%s'", a.name)
 	}
 	return err
+}
+
+// setIPv6Prefix groups IPv6 clients by their /prefix network, since one subscriber
+// usually holds a whole /64 and can rotate through it. IPv4 clients stay per address.
+// It is a ConfigMap setting only: one table can only hold one kind of key.
+func (p *ReqRateLimit) setIPv6Prefix(input string) error {
+	if input == "" || p.track == nil {
+		return nil
+	}
+	prefix, err := strconv.Atoi(input)
+	if err != nil || prefix < 1 || prefix > 128 {
+		return fmt.Errorf("incorrect value '%s' in rate-limit-ipv6-prefix: expected an integer from 1 to 128", input)
+	}
+	if prefix < 128 {
+		p.track.TrackKey = fmt.Sprintf("src,ipmask(32,%d)", prefix)
+	}
+	return nil
 }
 
 func (p *ReqRateLimit) setPeriod(period *int64) {

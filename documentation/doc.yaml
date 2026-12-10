@@ -1569,6 +1569,25 @@ annotations:
       - ingress
     version_min: "1.4"
     example: ["rate-limit-size: 1000000"]
+  - title: rate-limit-ipv6-prefix
+    type: number
+    group: rate-limit
+    dependencies: ""
+    default: 128
+    description:
+      - Sets the prefix length by which IPv6 clients are counted for rate limiting. IPv4 clients are always counted per address.
+    tip:
+      - A subscriber line usually gets a whole /64 (or larger) and can change addresses within it at will, so counting per address lets one client multiply its limit. With `64`, every address of one /64 shares a counter.
+      - On a network where many clients share one /64, such as a LAN behind the controller, every device in it is counted as one client. Keep `128` there.
+      - The tables hold the masked key, so `show table` lists one entry per network. `rate-limit-whitelist` still matches the client's own address, but the requests of a whitelisted address still count towards its network.
+      - Changing the value replaces the tracking rule and reloads HAProxy. IPv6 clients then start from zero under their new key; IPv4 counters carry over.
+      - An invalid value is logged and clients are counted per address.
+    values:
+      - An integer from 1 to 128; Defaults to 128 (per address)
+    applies_to:
+      - configmap
+    version_min: "3.4"
+    example: ['rate-limit-ipv6-prefix: "64"']
   - title: rate-limit-whitelist
     type: IPs/CIDRs or pattern file
     group: rate-limit

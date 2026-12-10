@@ -3,6 +3,8 @@ package rules
 import (
 	"testing"
 
+	"github.com/haproxytech/client-native/v6/configuration"
+	"github.com/haproxytech/client-native/v6/configuration/options"
 	"github.com/haproxytech/client-native/v6/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,4 +90,13 @@ func TestReqTrackTableSizeShrinksWithItsDeclarations(t *testing.T) {
 
 	assert.True(t, reconcile(t, rs, client, trackDecl{frontend: "http", size: 1024}), "a resized table must reload")
 	assert.Equal(t, int64(1024), *client.backends["RateLimit-1000"].StickTable.Size)
+}
+
+func TestReqTrackMaskedKeyRendersInConfiguration(t *testing.T) {
+	client := &trackTestClient{}
+	frontend := &models.Frontend{FrontendBase: models.FrontendBase{Name: "http", Mode: "http"}}
+	require.NoError(t, ReqTrack{TableName: "RateLimit-1000", TrackKey: "src,ipmask(32,64)"}.Create(client, frontend, ""))
+	action, err := configuration.SerializeHTTPRequestRule(client.frontendRules["http"][0], &options.ConfigurationOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "track-sc0 src,ipmask(32,64) table RateLimit-1000", action.String())
 }

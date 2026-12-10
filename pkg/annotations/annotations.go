@@ -133,6 +133,7 @@ func (a annImpl) Frontend(i *store.Ingress, r *rules.List, m maps.Maps) []Annota
 		reqRateLimit.NewAnnotation("rate-limit-size"),
 		reqRateLimit.NewAnnotation("rate-limit-status-code"),
 		reqRateLimit.NewAnnotation("rate-limit-whitelist"),
+		reqRateLimit.NewAnnotation("rate-limit-ipv6-prefix"),
 		reqAuth.NewAnnotation("auth-type"),
 		reqAuth.NewAnnotation("auth-realm"),
 		reqAuth.NewAnnotation("auth-secret"),
