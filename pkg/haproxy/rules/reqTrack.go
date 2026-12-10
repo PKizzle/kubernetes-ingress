@@ -43,7 +43,7 @@ func (r ReqTrack) Create(client api.HAProxyClient, frontend *models.Frontend, in
 			Name: r.TableName,
 			StickTable: &models.ConfigStickTable{
 				Peers: "localinstance",
-				Type:  "ip",
+				Type:  "ipv6",
 				Size:  r.TableSize,
 				Store: fmt.Sprintf("http_req_rate(%d)", *r.TablePeriod),
 			},

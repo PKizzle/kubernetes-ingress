@@ -78,7 +78,7 @@ func (a ReqRateLimitAnn) Process(k store.K8s, annotations ...map[string]string) 
 		if err != nil {
 			return err
 		}
-		if !common.ValidRule(common.BackendRule, fmt.Sprintf("stick-table type ip size 1 store http_req_rate(%d)", *value)) {
+		if !common.ValidRule(common.BackendRule, fmt.Sprintf("stick-table type ipv6 size 1 store http_req_rate(%d)", *value)) {
 			return fmt.Errorf("incorrect value '%s' in %s annotation: HAProxy rejects the period", input, a.name)
 		}
 		a.parent.setPeriod(value)
@@ -91,7 +91,7 @@ func (a ReqRateLimitAnn) Process(k store.K8s, annotations ...map[string]string) 
 		if err != nil {
 			return err
 		}
-		if !common.ValidRule(common.BackendRule, fmt.Sprintf("stick-table type ip size %d store http_req_rate(1000)", *value)) {
+		if !common.ValidRule(common.BackendRule, fmt.Sprintf("stick-table type ipv6 size %d store http_req_rate(1000)", *value)) {
 			return fmt.Errorf("incorrect value '%s' in %s annotation: HAProxy rejects the size", input, a.name)
 		}
 		a.parent.track.TableSize = value
