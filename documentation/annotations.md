@@ -1532,6 +1532,8 @@ rate-limit-requests: 15
 
   :information_source: If this number is exceeded, older entries will be dropped as new ones come
 
+  :information_source: All declarations with the same `rate-limit-period` share one table. When the ConfigMap and several Ingresses set different sizes for it, the table gets the largest of them, and shrinks again once that declaration is removed.
+
 Possible values:
 
 - An integer defining how many IP addresses to track for rate limiting; Defaults to 100,000

@@ -121,6 +121,7 @@ func (r SectionRules) CleanRules() {
 
 func (r SectionRules) RefreshRules(client api.HAProxyClient) {
 	logger.Error(client.UserListDeleteAll())
+	r.refreshTrackTables(client)
 	for feName := range r {
 		fe, err := client.FrontendGet(feName)
 		if err != nil {
@@ -137,6 +138,41 @@ func (r SectionRules) RefreshRules(client api.HAProxyClient) {
 				r.refreshRule(client, ruleType, i, &fe)
 			}
 		}
+	}
+}
+
+// refreshTrackTables declares every stick table the track rules use. Several declarations
+// (the ConfigMap and any number of Ingresses) can share a table; it gets the largest size
+// any of them asks for, recomputed on every reconciliation so that it also shrinks back.
+func (r SectionRules) refreshTrackTables(client api.HAProxyClient) {
+	tables := map[string]models.BackendBase{}
+	for _, ftRuleSet := range r {
+		for _, rule := range ftRuleSet.rules[REQ_TRACK] {
+			if ftRuleSet.meta[GetID(rule)].state == TO_DELETE {
+				continue
+			}
+			var track ReqTrack
+			switch t := rule.(type) {
+			case *ReqTrack:
+				track = *t
+			case ReqTrack:
+				track = t
+			default:
+				continue
+			}
+			table, err := track.table()
+			if err != nil {
+				logger.Errorf("failed to declare stick table '%s': %s", track.TableName, err)
+				continue
+			}
+			if prev, ok := tables[table.Name]; !ok || *prev.StickTable.Size < *table.StickTable.Size {
+				tables[table.Name] = table
+			}
+		}
+	}
+	for _, table := range tables {
+		diff, created := client.BackendCreateOrUpdate(table)
+		instance.ReloadIf(created || len(diff) > 0, "stick table '%s' created or updated", table.Name)
 	}
 }
 

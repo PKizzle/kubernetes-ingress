@@ -36,22 +36,7 @@ func (r ReqTrack) Create(client api.HAProxyClient, frontend *models.Frontend, in
 		return err
 	}
 
-	// Create tracking table.
-	if !client.BackendUsed(r.TableName) {
-		backend := models.BackendBase{
-			From: constants.DefaultsSectionName,
-			Name: r.TableName,
-			StickTable: &models.ConfigStickTable{
-				Peers: "localinstance",
-				Type:  "ipv6",
-				Size:  r.TableSize,
-				Store: fmt.Sprintf("http_req_rate(%d)", *r.TablePeriod),
-			},
-		}
-		// Create tracking table.
-		client.BackendCreateOrUpdate(backend)
-	}
-
+	// The table itself is declared once per reconciliation by RefreshRules.
 	// Create rule
 	httpRule := models.HTTPRequestRule{
 		Type:                "track-sc",
@@ -60,6 +45,23 @@ func (r ReqTrack) Create(client api.HAProxyClient, frontend *models.Frontend, in
 		TrackScTable:        r.TableName,
 	}
 	return client.FrontendHTTPRequestRuleCreate(0, frontend.Name, httpRule, ingressACL)
+}
+
+// table returns the stick table this rule tracks requests in, with defaults applied.
+func (r ReqTrack) table() (models.BackendBase, error) {
+	if err := r.applyDefaults(); err != nil {
+		return models.BackendBase{}, err
+	}
+	return models.BackendBase{
+		From: constants.DefaultsSectionName,
+		Name: r.TableName,
+		StickTable: &models.ConfigStickTable{
+			Peers: "localinstance",
+			Type:  "ipv6",
+			Size:  r.TableSize,
+			Store: fmt.Sprintf("http_req_rate(%d)", *r.TablePeriod),
+		},
+	}, nil
 }
 
 func (r *ReqTrack) applyDefaults() error {
