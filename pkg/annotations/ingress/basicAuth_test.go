@@ -126,6 +126,58 @@ func TestAuthSecretDoesNotLogPassword(t *testing.T) {
 	require.NotContains(t, output.String(), password)
 }
 
+func TestAuthSecretTrimsSurroundingWhitespace(t *testing.T) {
+	secret := &store.Secret{Status: store.ADDED, Data: map[string][]byte{
+		"alice": []byte("mskYxuygva2Ys\r\n"),
+		"bob":   []byte(" \tmskYxuygva2Yt \n"),
+		"carol": []byte(" \t\r\n"),
+	}}
+	ingress := &store.Ingress{IngressCore: store.IngressCore{Namespace: "ns", Name: "ing"}}
+	reqAuth, _ := newAuthTestReqs(t, ingress, secret)
+
+	assert.Equal(t, map[string][]byte{
+		"alice": []byte("mskYxuygva2Ys"),
+		"bob":   []byte("mskYxuygva2Yt"),
+	}, reqAuth.authRule.Credentials)
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	return &output
+}
+
+func TestAuthSecretWarningNamesIngressAndSecret(t *testing.T) {
+	output := captureLog(t)
+	secret := &store.Secret{Status: store.ADDED, Data: map[string][]byte{"alice": []byte(" ")}}
+	ingress := &store.Ingress{IngressCore: store.IngressCore{Namespace: "ns", Name: "ing"}}
+	newAuthTestReqs(t, ingress, secret)
+
+	require.Contains(t, output.String(), "Ingress ns/ing: Secret 'ns/creds': auth-secret: ignoring user 'alice': empty password")
+}
+
+// The ConfigMap path has no ingress to name in the warning.
+func TestAuthSecretWarningWithoutIngress(t *testing.T) {
+	output := captureLog(t)
+	secret := &store.Secret{Status: store.ADDED, Data: map[string][]byte{"alice": []byte("with space")}}
+	list := &rules.List{}
+	reqAuth := NewReqAuth(list, nil)
+	k := store.K8s{Namespaces: map[string]*store.Namespace{
+		"ns": {Secret: map[string]*store.Secret{"creds": secret}},
+	}}
+	annotations := map[string]string{"auth-type": "basic-auth", "auth-secret": "ns/creds"}
+	for _, name := range []string{"auth-type", "auth-secret"} {
+		require.NoError(t, reqAuth.NewAnnotation(name).Process(k, annotations))
+	}
+
+	assert.Empty(t, reqAuth.authRule.Credentials)
+	require.Contains(t, output.String(), "Secret 'ns/creds': auth-secret: ignoring user 'alice'")
+	require.NotContains(t, output.String(), "Ingress")
+}
+
 func TestAuthRealm(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -182,4 +234,15 @@ func TestAuthSecretWithoutNamespace(t *testing.T) {
 	assert.Error(t, reqAuth.NewAnnotation("auth-secret").Process(k, annotations))
 	assert.Len(t, *list, 1)
 	assert.Empty(t, reqAuth.authRule.Credentials)
+}
+
+func TestAuthGroupDoesNotCollide(t *testing.T) {
+	group := func(ns, name string) string {
+		var list rules.List
+		ingress := &store.Ingress{IngressCore: store.IngressCore{Namespace: ns, Name: name}}
+		reqAuth := NewReqAuth(&list, ingress)
+		require.NoError(t, reqAuth.NewAnnotation("auth-type").Process(store.K8s{}, map[string]string{"auth-type": "basic-auth"}))
+		return reqAuth.authRule.AuthGroup
+	}
+	assert.NotEqual(t, group("team", "prod-web"), group("team-prod", "web"))
 }

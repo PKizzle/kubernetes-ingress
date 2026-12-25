@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-test/deep"
 
@@ -37,7 +38,6 @@ import (
 	k8ssync "github.com/haproxytech/kubernetes-ingress/pkg/k8s/sync"
 	"github.com/haproxytech/kubernetes-ingress/pkg/metrics"
 	"github.com/haproxytech/kubernetes-ingress/pkg/route"
-	rutracker "github.com/haproxytech/kubernetes-ingress/pkg/runtime-update-tracker"
 	"github.com/haproxytech/kubernetes-ingress/pkg/status"
 	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 	"github.com/haproxytech/kubernetes-ingress/pkg/utils"
@@ -69,6 +69,11 @@ type HAProxyController struct {
 	// deterministically selected to provide the frontends' default backend.
 	// Reset before each processIngress() run and consumed by setIngressDefaultBackend().
 	defaultBackend *store.Ingress
+	// A failed sync needs a full retry even without pending server deletions.
+	syncFailed bool
+	// Only consecutive failures on quiet COMMANDs count towards backoff.
+	syncFailures int
+	syncRetryDue time.Time
 }
 
 // Wrapping a Native-Client transaction and commit it.
@@ -122,24 +127,32 @@ func (c *HAProxyController) Stop() {
 
 // updateHAProxy is the control loop syncing HAProxy configuration
 func (c *HAProxyController) updateHAProxy() {
+	for c.syncConfiguration() {
+		logger.Debug("disabling some config snippets or custom resources because of errors")
+	}
+	c.publishRejectedCRs()
+}
+
+// syncConfiguration requests an immediate retry only when it disabled a rejected
+// config snippet or custom resource. Dispose the current transaction before the next attempt starts.
+func (c *HAProxyController) syncConfiguration() (retry bool) {
 	var err error
 	logger.Trace("HAProxy config sync started")
 	c.prometheusMetricsManager.UnsetUnableSyncGauge()
+
+	// Requests made before this sync, like an auxiliary file change, are not made again.
+	reloadPending := instance.NeedReload()
+	err = c.haproxy.APIStartTransaction()
+	if err != nil {
+		c.prometheusMetricsManager.SetUnableSyncGauge()
+		logger.Error(err)
+		c.syncFailed = true
+		return false
+	}
+	defer c.haproxy.APIDisposeTransaction()
 	// Resources kept at their previous configuration are tried again on every sync;
 	// a refusal in this sync marks them again before the gauge is published.
 	c.store.ClearCRRejections()
-
-	err = c.haproxy.APIStartTransaction()
-	if err != nil {
-		logger.Error(err)
-		return
-	}
-	defer func() {
-		c.haproxy.APIDisposeTransaction()
-		instance.Reset()
-		rutracker.GetRuntimeUpdateTracker().Reset()
-		c.publishRejectedCRs()
-	}()
 	// First log here that will contain the "transactionID" field (added in APIStartTransaction)
 	// All subsequent log line will contain the "transactionID" field.
 	logger.Trace("HAProxy config sync transaction started")
@@ -184,6 +197,9 @@ func (c *HAProxyController) updateHAProxy() {
 		logger.Error(handler.Update(c.store, c.haproxy, c.annotations))
 	}
 
+	// Rendering first lets returning endpoints cancel/reuse their tombstones.
+	// This sweep is deletion-only: endpoint worklists have already been consumed.
+	c.reconcilePendingServers()
 	fs.Writer.WaitUntilWritesDone()
 
 	err = c.haproxy.APIFinalCommitTransaction()
@@ -196,24 +212,27 @@ func (c *HAProxyController) updateHAProxy() {
 		rerun = c.disableRejectedCRs(err, filepath.Join(c.haproxy.Env.CfgDir, "failed")) || rerun
 		c.clean(true)
 		if rerun {
-			logger.Debug("disabling some config snippets or custom resources because of errors")
-			// We need to replay all these resources.
-			c.store.BackendsProcessed = map[string]store.BackendOwner{}
-			c.store.RoutesProcessedByMapFile = map[string]map[string]store.RouteOwner{}
-			c.updateHAProxy()
-			return
+			return true
 		}
 		// If any error not from config snippet then pop the previous state of backends
 		logger.Error(c.haproxy.PopPreviousBackends())
-		return
+		if !reloadPending && !annotations.ReloadPending() {
+			// Nothing was written: the retry asks again if the change is still there.
+			// Config snippets report a change only once, so their request is kept.
+			instance.Reset()
+		}
+		c.syncFailed = true
+		return false
 	}
 
 	// HAProxy can restart without the controller, then loads maps and certificates from disk.
 	fs.RunDelayedFuncs()
 
-	if instance.NeedReload() {
+	if instance.ConsumeReload() {
 		var msg string
 		if msg, err = c.haproxy.Service("reload"); err != nil {
+			// A retry may produce the same file and not request a reload again.
+			instance.Reload("previous reload failed")
 			logger.Error(err)
 			c.prometheusMetricsManager.UpdateReloadMetrics(err)
 			errLines := strings.Split(msg, "\n")
@@ -231,25 +250,25 @@ func (c *HAProxyController) updateHAProxy() {
 			rerun = c.disableRejectedCRs(errors.New(msg), c.haproxy.Env.CfgDir) || rerun
 			c.clean(true)
 			if rerun {
-				logger.Debug("disabling some config snippets or custom resources because of errors")
-				// We need to replay all these resources.
-				c.store.BackendsProcessed = map[string]store.BackendOwner{}
-				c.store.RoutesProcessedByMapFile = map[string]map[string]store.RouteOwner{}
-				c.updateHAProxy()
-				return
+				return true
 			}
-			// If any error not from config snippet then pop the previous state of backends
+			// The file committed but the process did not accept it. Preserve store
+			// obligations exactly as for a failed commit; do not fall through to Clean.
 			logger.Error(c.haproxy.PopPreviousBackends())
-		} else {
-			logger.Info("HAProxy reloaded")
-			c.prometheusMetricsManager.UpdateReloadMetrics(err)
+			c.syncFailed = true
+			return false
 		}
+		logger.Info("HAProxy reloaded")
+		c.prometheusMetricsManager.UpdateReloadMetrics(err)
 	}
 
 	c.clean(false)
 	// If transaction succeeds thenpush backends state for any future recover.
 	logger.Error(c.haproxy.PushPreviousBackends())
+	c.syncFailed = false
+	c.syncFailures, c.syncRetryDue = 0, time.Time{}
 	logger.Trace("HAProxy config sync ended")
+	return false
 }
 
 // setToRready exposes readiness endpoint

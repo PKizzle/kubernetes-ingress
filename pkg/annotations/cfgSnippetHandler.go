@@ -71,6 +71,12 @@ func describeSnippetOrigin(origin string) (kind, name string) {
 	return "origin", origin
 }
 
+// reloadIf asks for a reload and remembers it until a sync succeeds.
+func reloadIf(needed bool, reason string, args ...any) {
+	cfgSnippet.reloadPending = cfgSnippet.reloadPending || needed
+	instance.ReloadIf(needed, reason, args...)
+}
+
 func updateConfigSnippet(api api.HAProxyClient, configmapCfgSnippetValue []string) error {
 	var errs []error
 	// Then we iterate over each backend
@@ -102,13 +108,13 @@ func updateConfigSnippet(api api.HAProxyClient, configmapCfgSnippetValue []strin
 			if cfgData.disabled {
 				kind, name := describeSnippetOrigin(origin)
 				logger.Warningf(cfgSnippetDisabled, kind, name, backend)
-				instance.ReloadIf(
+				reloadIf(
 					cfgData.status == store.ADDED || cfgData.status == store.MODIFIED,
 					"config snippet from %s has been disabled", origin,
 				)
 				continue
 			}
-			instance.ReloadIf(cfgData.status != store.EMPTY,
+			reloadIf(cfgData.status != store.EMPTY,
 				"config snippet from %s has been created/modified/deleted", origin)
 
 			// The configsnippet has not been reseen so delete it.
@@ -117,7 +123,7 @@ func updateConfigSnippet(api api.HAProxyClient, configmapCfgSnippetValue []strin
 				continue
 			}
 			if origin != "configmap" && !strings.HasPrefix(origin, SERVICE_NAME_PREFIX) {
-				instance.ReloadIf(len(cfgData.updated) > 0,
+				reloadIf(len(cfgData.updated) > 0,
 					"config snippet from %s has been updated", origin)
 
 				cfgSnippetvalue = append(cfgSnippetvalue, cfgData.value...)

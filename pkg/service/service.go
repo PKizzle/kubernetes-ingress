@@ -143,7 +143,7 @@ func (s *Service) GetBackendName() (name string, err error) {
 	resourceNamespace := s.resource.Namespace
 	prefixSvc := "svc_"
 	resourceName := prefixSvc + s.resource.Name
-	if s.IsStandalone() && s.ingress != nil && s.ingress.Name != "" {
+	if s.hasStandaloneBackend() {
 		resourceName = s.ingress.Name + "_" + prefixSvc + s.resource.Name
 		resourceNamespace = s.ingress.Namespace
 	}
@@ -168,6 +168,7 @@ func (s *Service) HandleBackend(storeK8s store.K8s, client api.HAProxyClient, a 
 	backend, _ := client.BackendGet(newBackend.BackendBase.Name)
 	// Get/Create Backend
 	diff, created := client.BackendCreateOrUpdate(newBackend.BackendBase)
+	instance.ReloadIf(len(diff) > 0 || created, "Service '%s/%s': backend '%s' upserted: %v", s.resource.Namespace, s.resource.Name, newBackend.BackendBase.Name, diff)
 	s.newBackend = created
 	// if updated but not created
 	if len(diff) > 0 && !created {

@@ -71,6 +71,8 @@ var cfgSnippet struct {
 	disabledServices map[string]bool
 	// Flags to allow disable some config snippet ("backend", "frontend", "global")
 	disabledSnippets map[CfgSnippetType]struct{}
+	// A change was handed over and no sync has succeeded since.
+	reloadPending bool
 }
 
 func init() { //nolint:gochecknoinits
@@ -84,12 +86,21 @@ func InitCfgSnippet() {
 	cfgSnippet.backends = make(map[string]map[string]*cfgData)
 	cfgSnippet.disabledServices = make(map[string]bool)
 	cfgSnippet.disabledSnippets = make(map[CfgSnippetType]struct{})
+	cfgSnippet.reloadPending = false
+}
+
+// ReloadPending tells whether a config snippet or custom annotation changed since the last
+// successful sync. A change is reported only once, so a retry does not ask for its reload again.
+func ReloadPending() bool {
+	return cfgSnippet.reloadPending
 }
 
 // Clean removes all deleted custom config snippets from the global map cfgSnippet.
 // It iterates over the frontend custom config snippets and checks if any of them
 // have a status of DELETED. If so, it deletes them from the map.
+// It is called after a successful sync only.
 func Clean() {
+	cfgSnippet.reloadPending = false
 	for _, v := range cfgSnippet.frontendsCustom {
 		for annKey, annVal := range v {
 			if annVal.status == store.DELETED {
@@ -282,6 +293,7 @@ func UpdateGlobalCfgSnippet(api api.HAProxyClient) (updated []string, err error)
 		return updated, err
 	}
 
+	cfgSnippet.reloadPending = true
 	updated = cfgSnippet.global.updated
 	cfgSnippet.global.updated = nil
 	return updated, err
@@ -362,6 +374,7 @@ func UpdateFrontendCfgSnippet(api api.HAProxyClient, frontends ...string) (updat
 		if err != nil {
 			return updated, err
 		}
+		cfgSnippet.reloadPending = cfgSnippet.reloadPending || len(changes) > 0
 		updated = append(updated, changes...)
 		if snippet != nil {
 			snippet.updated = nil
