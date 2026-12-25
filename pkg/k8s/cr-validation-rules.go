@@ -57,7 +57,7 @@ func (c ValidationCR) GetInformerV3(eventChan chan k8ssync.SyncDataEvent, factor
 
 		validator, err := validators.Get()
 		if err != nil {
-			logger.Error("Failed to get validator: %s", err)
+			logger.Errorf("Failed to get validator: %s", err)
 			return
 		}
 		if status == store.DELETED {
@@ -71,7 +71,7 @@ func (c ValidationCR) GetInformerV3(eventChan chan k8ssync.SyncDataEvent, factor
 		}
 		err = validator.Set(data.Spec.Prefix, data.Spec.Config)
 		if err != nil {
-			logger.Error("Failed to set validation rules: %s", err)
+			logger.Errorf("Failed to set validation rules: %s", err)
 			return
 		}
 		logger.Infof("ValidationRules %s/%s accepted and set [%s]", data.Namespace, data.Name, data.Spec.Prefix)
