@@ -22,11 +22,23 @@ type RejectedCustomResource struct {
 	Generation int64
 }
 
+// RejectedCustomAnnotation is a custom annotation that cannot be applied, on the resource that carries it.
+type RejectedCustomAnnotation struct {
+	Kind       string
+	Namespace  string
+	Name       string
+	Annotation string
+	Reason     string
+}
+
 type PrometheusMetricsManager struct {
 	unableToSyncGauge prometheus.Gauge
 
 	// custom resources HAProxy rejected
 	rejectedCRGaugeVec *prometheus.GaugeVec
+
+	// custom annotations that cannot be applied
+	rejectedAnnotationGaugeVec *prometheus.GaugeVec
 
 	// reload
 	reloadsCounterVec *prometheus.CounterVec
@@ -74,11 +86,21 @@ func New() PrometheusMetricsManager {
 			[]string{"kind", "namespace", "name"},
 		)
 
+		rejectedAnnotationGauge := promauto.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "haproxy_rejected_custom_annotation",
+				Help: "1 = a custom annotation cannot be applied and --custom-annotations-rejection=deny blocks its backends, " +
+					"partitioned by kind, namespace and name of the resource that carries it, annotation and reason; the series disappears once it is fixed or removed",
+			},
+			[]string{"kind", "namespace", "name", "annotation", "reason"},
+		)
+
 		pmm = PrometheusMetricsManager{
-			reloadsCounterVec:       reloadCounter,
-			runtimeSocketCounterVec: runtimeSocketCounter,
-			unableToSyncGauge:       unableToSyncGauge,
-			rejectedCRGaugeVec:      rejectedCRGauge,
+			reloadsCounterVec:          reloadCounter,
+			runtimeSocketCounterVec:    runtimeSocketCounter,
+			unableToSyncGauge:          unableToSyncGauge,
+			rejectedCRGaugeVec:         rejectedCRGauge,
+			rejectedAnnotationGaugeVec: rejectedAnnotationGauge,
 		}
 	})
 	return pmm
@@ -113,5 +135,13 @@ func (pmm PrometheusMetricsManager) SetRejectedCustomResources(rejected []Reject
 	pmm.rejectedCRGaugeVec.Reset()
 	for _, r := range rejected {
 		pmm.rejectedCRGaugeVec.WithLabelValues(r.Kind, r.Namespace, r.Name).Set(float64(r.Generation))
+	}
+}
+
+// SetRejectedCustomAnnotations replaces the published set of rejected custom annotations.
+func (pmm PrometheusMetricsManager) SetRejectedCustomAnnotations(rejected []RejectedCustomAnnotation) {
+	pmm.rejectedAnnotationGaugeVec.Reset()
+	for _, r := range rejected {
+		pmm.rejectedAnnotationGaugeVec.WithLabelValues(r.Kind, r.Namespace, r.Name, r.Annotation, r.Reason).Set(1)
 	}
 }

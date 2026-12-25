@@ -131,6 +131,7 @@ func (c *HAProxyController) updateHAProxy() {
 		logger.Debug("disabling some config snippets or custom resources because of errors")
 	}
 	c.publishRejectedCRs()
+	c.prometheusMetricsManager.SetRejectedCustomAnnotations(annotations.RejectedCustomAnnotations())
 }
 
 // syncConfiguration requests an immediate retry only when it disabled a rejected
@@ -153,6 +154,7 @@ func (c *HAProxyController) syncConfiguration() (retry bool) {
 	// Resources kept at their previous configuration are tried again on every sync;
 	// a refusal in this sync marks them again before the gauge is published.
 	c.store.ClearCRRejections()
+	annotations.ResetCustomAnnotationRejections()
 	// First log here that will contain the "transactionID" field (added in APIStartTransaction)
 	// All subsequent log line will contain the "transactionID" field.
 	logger.Trace("HAProxy config sync transaction started")

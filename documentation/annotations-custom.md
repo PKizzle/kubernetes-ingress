@@ -328,11 +328,56 @@ config
 ### Absent, empty and false values
 
 - an annotation that is not set renders nothing for that rule;
-- setting an annotation to an empty value removes the lines it rendered before, so a value can be cleared for a service, an ingress or the configmap;
+- setting an annotation to an empty value removes the lines it rendered before, so a value can be cleared for a service, an ingress or the configmap (with `--custom-annotations-rejection=deny` it blocks the backend instead);
 - a rule whose template renders nothing (for example when a value means "disabled") is treated like an empty value: nothing is added, and lines rendered before are removed;
 - a value defined at several levels resolves to the first level that defines it, even when it is empty. An empty value on a service therefore hides the value set on its ingress or on the configmap.
 
 Defaults are deployment data: the value that should apply everywhere goes in the configmap annotations.
+
+### Annotations that cannot be applied
+
+By default a backend runs without a custom annotation that cannot be applied.
+That is not acceptable for an annotation that protects an application, such as a login gate. With
+
+```txt
+--custom-annotations-rejection=deny
+```
+
+such a backend answers every request with a `503`, before any other rule of the backend. A backend in TCP mode closes the connection.
+The block goes away once the annotation is fixed or removed.
+Until then the annotation is logged once and reported by the `haproxy_rejected_custom_annotation` [metric](prometheus.md), with one of these reasons:
+
+| Reason | Meaning |
+| - | - |
+| `rules_not_loaded` | the resource of `--custom-validation-rules` is missing, deleted, not loaded yet or has no prefix |
+| `unknown_prefix` | `backend.<prefix>/` is not the prefix of the resource |
+| `unknown_rule` | the resource has no rule of that name |
+| `invalid_rule` | the CEL expression of the rule does not compile |
+| `wrong_section` | the rule is for the other section, or a `frontend.` annotation is on a Service or an Ingress |
+| `out_of_scope` | `namespaces`, `ingresses` or `resources` of the rule exclude the backend |
+| `empty_value` | the value is empty |
+| `invalid_value` | the value fails the validation |
+| `render_failed` | the template fails |
+| `ingress_annotations_disabled` | the annotation is on an Ingress and `--enable-custom-annotations-on-ingress` is not set |
+| `shared_backend` | another Ingress reaches the same Service port first, and the backend is built from that one, without the annotation |
+| `not_applied` | the rules changed while the backend was built, the next sync settles it |
+
+Every `backend.<something>/<name>` annotation counts as a custom one, so that a typo in the prefix blocks as well.
+
+A rule can be limited to some of the backends an annotation reaches. The others are not blocked when:
+
+- the annotation is on an Ingress and `resources` names another Service of that Ingress, or a backend of such a Service;
+- the annotation is on a Service and `resources` names the backend of another port of that Service;
+- the annotation is on the ConfigMap, which reaches every backend. A rule that matches none of them is not reported.
+
+In every other case nothing shows that the rule was meant for another backend, and the backend is blocked.
+With `--experimental=use-ingress-merge` the Services of an Ingress are processed one by one: the first exception does not apply.
+
+A template that renders nothing on purpose does not block. A JSON field the template uses but the value lacks renders as `<no value>` without an error: let the rule check that the field is there.
+
+The controller does not know HAProxy syntax. When HAProxy refuses the rendered lines, the whole configuration stays at its previous state, `haproxy_unable_to_sync_configuration` is 1, and a controller that starts in this state serves nothing.
+
+An annotation in `frontend.` form is logged and reported, but blocks nothing, because all applications share the frontends.
 
 ### All Options
 

@@ -4,9 +4,10 @@ import (
 	"strings"
 
 	"github.com/haproxytech/kubernetes-ingress/pkg/annotations/validators"
+	"github.com/haproxytech/kubernetes-ingress/pkg/store"
 )
 
-func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *CfgSnippet, validator *validators.Validator) error {
+func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *CfgSnippet, validator *validators.Validator) (map[string]customOutcome, error) {
 	haproxySection := "frontend"
 	_, ok := cfgSnippet.frontendsCustom[a.frontend]
 	if !ok {
@@ -27,18 +28,22 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 	)
 
 	seen := make(map[string]struct{}, len(keys))
+	outcomes := make(map[string]customOutcome, len(keys))
 	for index, k := range keys {
 		customAnnotationValue := customAnnotations[k]
 		// If the custom annotation value is empty, we skip it.
 		if customAnnotationValue == "" {
+			outcomes[k] = customOutcome{reason: reasonEmptyValue}
 			continue
 		}
+		outcomes[k] = customOutcome{}
 		origin := validator.Prefix() + k
 		prefix := ""
 		// Validate the custom annotation
 		var validationErr string
 		if err := validator.ValidateInput(k, customAnnotationValue, haproxySection); err != nil {
-			logger.Errorf("failed to validate custom annotation '%s' for %s '%s': %s", k, haproxySection, a.backend, err.Error())
+			logCustomFailure("failed to validate custom annotation '%s' for %s '%s': %s", k, haproxySection, a.backend, err.Error())
+			outcomes[k] = customOutcome{reasonInvalidValue, err.Error()}
 			// continue
 			validationErr = "# ERROR: " + strings.ReplaceAll(err.Error(), "\n", "\n  # ")
 			customAnnotationValue = ""
@@ -58,7 +63,8 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 			if prefix == "" {
 				result, err = validator.GetResult(k, customAnnotationValue, env)
 				if err != nil {
-					logger.Errorf("failed to get result for custom annotation '%s' for backend '%s': %s", k, a.backend, err.Error())
+					logCustomFailure("failed to get result for custom annotation '%s' for backend '%s': %s", k, a.backend, err.Error())
+					outcomes[k] = customOutcome{reasonRenderFailed, err.Error()}
 					rdata = append(rdata, "# ERROR: "+strings.ReplaceAll(err.Error(), "\n", "\n  # "))
 				}
 			}
@@ -78,25 +84,21 @@ func processCustomAnnotationsFrontend(customAnnotations map[string]string, a *Cf
 	// Annotations that are no longer rendered must not keep their lines.
 	dropUnseen(cfgSnippet.frontendsCustom[a.frontend], seen)
 
-	return nil
+	return outcomes, nil
 }
 
-func processCustomAnnotationsBackend(customAnnotations map[string]string, a *CfgSnippet, validator *validators.Validator) {
+func processCustomAnnotationsBackend(customAnnotations map[string]string, a *CfgSnippet, validator *validators.Validator) map[string]customOutcome {
 	haproxySection := "backend"
 	_, ok := cfgSnippet.backends[a.backend]
 	if !ok {
 		cfgSnippet.backends[a.backend] = map[string]*cfgData{}
 	}
 	if len(customAnnotations) == 0 {
-		return
+		return nil
 	}
 	// We have custom annotations, so we process them. in alphabetical order
 	// to avoid issues with the order of processing.
-	filterValues := validators.FilterValues{
-		Section:  haproxySection,
-		Frontend: a.frontend,
-		Backend:  a.backend,
-	}
+	filterValues := a.filterValues(a.ingress)
 
 	env := map[string]any{
 		"BACKEND":  a.backend,
@@ -104,33 +106,34 @@ func processCustomAnnotationsBackend(customAnnotations map[string]string, a *Cfg
 	}
 	if a.ingress != nil {
 		env["INGRESS"] = a.ingress.Name
-		filterValues.Ingress = a.ingress.Name
 	}
 	if a.service != nil {
 		env["SERVICE"] = a.service.Name
-		filterValues.Service = a.service.Name
 	}
 	// TCP services and the default backend are not owned by an ingress.
 	if ns := snippetNamespace(a); ns != "" {
 		env["NAMESPACE"] = ns
-		filterValues.Namespace = ns
 	}
 	keys := validator.GetSortedAnnotationKeys(
 		customAnnotations, filterValues,
 	)
 
+	outcomes := make(map[string]customOutcome, len(keys))
 	for index, k := range keys {
 		customAnnotationValue := customAnnotations[k]
 		// If the custom annotation value is empty, we skip it.
 		if customAnnotationValue == "" {
+			outcomes[k] = customOutcome{reason: reasonEmptyValue}
 			continue
 		}
+		outcomes[k] = customOutcome{}
 		origin := validator.Prefix() + k
 		prefix := ""
 		// Validate the custom annotation
 		var validationErr string
 		if err := validator.ValidateInput(k, customAnnotationValue, haproxySection); err != nil {
-			logger.Errorf("failed to validate custom annotation '%s' for %s '%s': %s", k, haproxySection, a.backend, err.Error())
+			logCustomFailure("failed to validate custom annotation '%s' for %s '%s': %s", k, haproxySection, a.backend, err.Error())
+			outcomes[k] = customOutcome{reasonInvalidValue, err.Error()}
 			// continue
 			validationErr = "# ERROR: " + strings.ReplaceAll(err.Error(), "\n", "\n  # ")
 			customAnnotationValue = ""
@@ -150,7 +153,8 @@ func processCustomAnnotationsBackend(customAnnotations map[string]string, a *Cfg
 			if prefix == "" {
 				result, err = validator.GetResult(k, customAnnotationValue, env)
 				if err != nil {
-					logger.Errorf("failed to get result for custom annotation '%s' for backend '%s': %s", k, a.backend, err.Error())
+					logCustomFailure("failed to get result for custom annotation '%s' for backend '%s': %s", k, a.backend, err.Error())
+					outcomes[k] = customOutcome{reasonRenderFailed, err.Error()}
 					rdata = append(rdata, "# ERROR: "+strings.ReplaceAll(err.Error(), "\n", "\n  # "))
 				}
 			}
@@ -166,6 +170,24 @@ func processCustomAnnotationsBackend(customAnnotations map[string]string, a *Cfg
 		}
 		processConfigSnippet(a.backend, origin, rdata, len(keys)-index+1)
 	}
+	return outcomes
+}
+
+// filterValues describes the backend to the rules that are limited to some resources.
+func (a *CfgSnippet) filterValues(ingress *store.Ingress) validators.FilterValues {
+	filterValues := validators.FilterValues{
+		Section:   "backend",
+		Frontend:  a.frontend,
+		Backend:   a.backend,
+		Namespace: snippetNamespace(a),
+	}
+	if ingress != nil {
+		filterValues.Ingress = ingress.Name
+	}
+	if a.service != nil {
+		filterValues.Service = a.service.Name
+	}
+	return filterValues
 }
 
 // snippetNamespace returns the ingress namespace, falling back to the service one.

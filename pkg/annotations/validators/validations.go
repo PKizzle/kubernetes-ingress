@@ -64,6 +64,7 @@ type Config struct {
 type Validator struct {
 	env               *cel.Env
 	compiledRules     map[string]cel.Program
+	invalidRules      map[string]struct{} // rules whose CEL expression does not compile
 	config            Config
 	prefix            string
 	prefixes          []string
@@ -113,6 +114,8 @@ func (v *Validator) Init(data []byte) error {
 
 // Prefix returns the prefix used for the validation rules.
 func (v *Validator) Prefix() string {
+	mu.RLock()
+	defer mu.RUnlock()
 	return v.prefix
 }
 
@@ -170,6 +173,7 @@ func (v *Validator) Set(prefix string, config Config) error {
 	v.env = env
 
 	returnErrors := []string{}
+	v.invalidRules = map[string]struct{}{}
 
 	// Iterate through each rule defined in the configuration.
 	for name, rule := range v.config.ValidationRules {
@@ -181,6 +185,7 @@ func (v *Validator) Set(prefix string, config Config) error {
 		ast, issues := env.Compile(rule.Rule)
 		if issues != nil && issues.Err() != nil {
 			// return fmt.Errorf("failed to compile CEL rule '%s': %w", name, issues.Err())
+			v.invalidRules[name] = struct{}{}
 			returnErrors = append(returnErrors, fmt.Sprintf("failed to compile CEL rule '%s': %v", name, issues.Err()))
 			continue
 		}
@@ -189,6 +194,7 @@ func (v *Validator) Set(prefix string, config Config) error {
 		prog, err := env.Program(ast)
 		if err != nil {
 			// return fmt.Errorf("failed to create CEL program for '%s': %w", name, err)
+			v.invalidRules[name] = struct{}{}
 			returnErrors = append(returnErrors, fmt.Sprintf("failed to create CEL program for '%s': %v", name, err))
 			continue
 		}
@@ -210,6 +216,7 @@ func (v *Validator) Clear() {
 	validator.prefix = ""
 	validator.prefixes = annotationsPrefixes
 	v.compiledRules = make(map[string]cel.Program)
+	v.invalidRules = nil
 }
 
 // parseDuration accepts the same duration syntax as the built-in annotation
@@ -534,4 +541,43 @@ func (v *Validator) GetSortedAnnotationKeys(annotations map[string]string, filte
 	})
 
 	return keys
+}
+
+// Why a rule produces no configuration for an annotation that names it.
+const (
+	ReasonUnknownRule  = "unknown_rule"
+	ReasonInvalidRule  = "invalid_rule"
+	ReasonWrongSection = "wrong_section"
+	ReasonOutOfScope   = "out_of_scope"
+	// ReasonOtherResource means that the rule is limited to one of the siblings.
+	ReasonOtherResource = "other_resource"
+)
+
+// RejectionReason tells why a rule does not apply to a resource, or nothing if it applies.
+// siblings are the names of the other resources that receive the same annotation.
+func (v *Validator) RejectionReason(ruleName string, filters FilterValues, siblings []string) string {
+	mu.RLock()
+	rule, known := v.config.ValidationRules[ruleName]
+	_, invalid := v.invalidRules[ruleName]
+	mu.RUnlock()
+	applies := func(filters FilterValues) bool {
+		return len(v.GetSortedAnnotationKeys(map[string]string{ruleName: ""}, filters)) > 0
+	}
+	switch {
+	case !known:
+		return ReasonUnknownRule
+	case invalid:
+		return ReasonInvalidRule
+	case rule.Section != filters.Section && rule.Section != "all":
+		return ReasonWrongSection
+	case applies(filters):
+		return ""
+	}
+	for _, sibling := range siblings {
+		filters.Service = sibling
+		if applies(filters) {
+			return ReasonOtherResource
+		}
+	}
+	return ReasonOutOfScope
 }

@@ -30,6 +30,7 @@ haproxy_restarts_total: The number of haproxy restarts partitioned by result (su
 haproxy_runtime_socket_connections_total: The number of haproxy runtime socket connections partitioned by object (server/map) and result (success/failure)
 haproxy_unable_to_sync_configuration 1 = there's a pending haproxy configuration that is not valid so not applicable, 0 = haproxy configuration applied
 haproxy_rejected_custom_resource_generation: The generation of a custom resource HAProxy rejected and the controller set aside, partitioned by kind, namespace and name; the series disappears once the resource is edited or deleted
+haproxy_rejected_custom_annotation: 1 = a custom annotation cannot be applied and --custom-annotations-rejection=deny blocks its backends, partitioned by kind, namespace and name of the resource that carries it, annotation and reason; the series disappears once it is fixed or removed
 ```
 
 
@@ -56,4 +57,7 @@ haproxy_unable_to_sync_configuration 1
 # HELP haproxy_rejected_custom_resource_generation The generation of a custom resource HAProxy rejected and the controller set aside, partitioned by kind, namespace and name; the series disappears once the resource is edited or deleted
 # TYPE haproxy_rejected_custom_resource_generation gauge
 haproxy_rejected_custom_resource_generation{kind="Backend",name="api",namespace="default"} 3
+# HELP haproxy_rejected_custom_annotation 1 = a custom annotation cannot be applied and --custom-annotations-rejection=deny blocks its backends, partitioned by kind, namespace and name of the resource that carries it, annotation and reason; the series disappears once it is fixed or removed
+# TYPE haproxy_rejected_custom_annotation gauge
+haproxy_rejected_custom_annotation{annotation="backend.example.com/login-gate",kind="Ingress",name="wiki",namespace="default",reason="unknown_rule"} 1
 ```

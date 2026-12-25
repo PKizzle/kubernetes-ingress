@@ -30,11 +30,13 @@ const (
 )
 
 type CfgSnippet struct {
-	ingress  *store.Ingress
-	service  *store.Service
-	name     string
-	frontend string
-	backend  string
+	ingress *store.Ingress
+	service *store.Service
+	// Other ingresses served by the same backend, which is built from ingress alone.
+	sharedWith []*store.Ingress
+	name       string
+	frontend   string
+	backend    string
 }
 
 type cfgData struct {
@@ -199,10 +201,11 @@ func (a *CfgSnippet) Process(k store.K8s, annotations ...map[string]string) erro
 				}
 			}
 		}
-		err = processCustomAnnotationsFrontend(customAnnotations, a, validator)
+		outcomes, err := processCustomAnnotationsFrontend(customAnnotations, a, validator)
 		if err != nil {
 			return err
 		}
+		a.rejectFrontendAnnotations(k, validator, outcomes)
 		if IsConfigSnippetDisabled(ConfigSnippetFrontend) {
 			// frontend snippet is disabled, do not handle
 			return nil
@@ -229,7 +232,9 @@ func (a *CfgSnippet) Process(k store.K8s, annotations ...map[string]string) erro
 			return fmt.Errorf("failed to get validator: %w", err)
 		}
 		anns, customAnnotations := common.GetValuesAndIndices(a.GetName(), "backend."+validator.Prefix(), annotations...)
-		processCustomAnnotationsBackend(customAnnotations, a, validator)
+		a.withoutIngressAnnotations(customAnnotations, "backend."+validator.Prefix())
+		outcomes := processCustomAnnotationsBackend(customAnnotations, a, validator)
+		a.rejectBackendAnnotations(k, validator, outcomes)
 
 		if IsConfigSnippetDisabled(ConfigSnippetBackend) {
 			// backend snippet is disabled, do not handle
@@ -435,6 +440,11 @@ func RemoveBackendCfgSnippet(backend string) {
 
 func (a *CfgSnippet) SetService(service *store.Service) {
 	a.service = service
+}
+
+// SetSharedWith names the other ingresses served by the backend.
+func (a *CfgSnippet) SetSharedWith(ingresses []*store.Ingress) {
+	a.sharedWith = ingresses
 }
 
 func processConfigSnippetFrontendCustom(frontend, origin string, data []string, orderPriority int) {

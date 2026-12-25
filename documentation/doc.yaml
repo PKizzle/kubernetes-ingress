@@ -600,6 +600,22 @@ image_arguments:
       - ./annotations-custom.md
     version_min: "3.2"
     example: --custom-validation-rules=haproxy-controller/example-validationrules
+  - argument: --custom-annotations-rejection
+    description: |-
+      What the controller does with a custom annotation that cannot be applied, for example because
+      its rule does not exist, its value is not valid or the ValidationRules resource is not loaded.
+      With ignore, the backend runs without it.
+      With deny, the backend answers every request with a 503 until the annotation is fixed or removed;
+      use it when an annotation protects an application.
+      The annotation is then also reported in the log and in the rejected custom annotation gauge.
+    values:
+      - ignore
+      - deny
+    default: ignore
+    related_docs:
+      - ./annotations-custom.md
+    version_min: "3.2"
+    example: --custom-annotations-rejection=deny
 groups:
   config-snippet:
     header: |-

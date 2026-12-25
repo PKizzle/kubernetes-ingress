@@ -45,3 +45,21 @@ func TestRejectedCustomResourcesDropsSeriesOfResourcesNoLongerRejected(t *testin
 
 	require.Empty(t, rejectedSeries(t, pmm))
 }
+
+func TestRejectedCustomAnnotationsAreReplaced(t *testing.T) {
+	pmm := New()
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(pmm.rejectedAnnotationGaugeVec))
+	rejected := RejectedCustomAnnotation{Kind: "Ingress", Namespace: "ns", Name: "app", Annotation: "backend.example.com/gate", Reason: "unknown_rule"}
+
+	pmm.SetRejectedCustomAnnotations([]RejectedCustomAnnotation{rejected})
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	require.Len(t, families, 1)
+	require.Len(t, families[0].GetMetric(), 1)
+
+	pmm.SetRejectedCustomAnnotations(nil)
+	families, err = registry.Gather()
+	require.NoError(t, err)
+	require.Empty(t, families)
+}

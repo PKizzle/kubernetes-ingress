@@ -72,6 +72,17 @@ func (c ValidationCR) GetInformerV3(eventChan chan k8ssync.SyncDataEvent, factor
 		err = validator.Set(data.Spec.Prefix, data.Spec.Config)
 		if err != nil {
 			logger.Errorf("Failed to set validation rules: %s", err)
+			if osArgs.CustomAnnotationsRejection != "deny" {
+				return
+			}
+			if data.Spec.Prefix == "" {
+				// Set kept the previous rules, which a restart would not find.
+				validator.Clear()
+			}
+			// The annotations of the broken rules are blocked by the next sync.
+			eventChan <- k8ssync.SyncDataEvent{
+				SyncType: k8ssync.CUSTOM_RESOURCE, Namespace: data.Namespace, Name: data.Name, Data: data,
+			}
 			return
 		}
 		logger.Infof("ValidationRules %s/%s accepted and set [%s]", data.Namespace, data.Name, data.Spec.Prefix)

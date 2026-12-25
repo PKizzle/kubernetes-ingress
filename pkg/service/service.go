@@ -59,6 +59,7 @@ type Service struct {
 	// ingressName      string
 	// ingressNamespace string
 	ingress       *store.Ingress
+	sharedWith    []*store.Ingress
 	annotations   []map[string]string
 	modeTCP       bool
 	newBackend    bool
@@ -109,6 +110,11 @@ func NewLocal(k store.K8s, path *store.IngressPath, backend *models.Backend, ann
 		annotations: annList,
 		backend:     backend,
 	}, nil
+}
+
+// SetSharedWith names the other ingresses served by the backend this ingress constitutes.
+func (s *Service) SetSharedWith(ingresses []*store.Ingress) {
+	s.sharedWith = ingresses
 }
 
 func (s *Service) GetResource() *store.Service {
@@ -175,6 +181,21 @@ func (s *Service) HandleBackend(storeK8s store.K8s, client api.HAProxyClient, a 
 		s.serversToEdit = isServersToEdit(newBackend.Backend, *backend)
 	}
 
+	// config-snippet: backend
+	backendCfgSnippetHandler := annotations.NewCfgSnippet(
+		annotations.ConfigSnippetOptions{
+			Name:    "backend-config-snippet",
+			Backend: utils.PtrString(newBackend.BackendBase.Name),
+			Ingress: s.ingress,
+		},
+	)
+	backendCfgSnippetHandler.SetService(s.resource)
+	backendCfgSnippetHandler.SetSharedWith(s.sharedWith)
+	logger.Error(backendCfgSnippetHandler.Process(storeK8s, s.annotations...))
+	if backendCfgSnippetHandler.Denied() {
+		denyBackend(newBackend)
+	}
+
 	// acls
 	acls.PopulateBackend(client, newBackend.BackendBase.Name, newBackend.ACLList)
 	// HTTP requests
@@ -207,18 +228,18 @@ func (s *Service) HandleBackend(storeK8s store.K8s, client api.HAProxyClient, a 
 	// TCP checks
 	tcpchecks.PopulateBackend(client, newBackend.BackendBase.Name, newBackend.TCPCheckRuleList)
 
-	// config-snippet: backend
-	backendCfgSnippetHandler := annotations.NewCfgSnippet(
-		annotations.ConfigSnippetOptions{
-			Name:    "backend-config-snippet",
-			Backend: utils.PtrString(newBackend.BackendBase.Name),
-			Ingress: s.ingress,
-		},
-	)
-	backendCfgSnippetHandler.SetService(s.resource)
-	logger.Error(backendCfgSnippetHandler.Process(storeK8s, s.annotations...))
-
 	return err
+}
+
+// denyBackend blocks a backend that misses a custom annotation, before any other rule can answer.
+func denyBackend(backend *v3.BackendSpec) {
+	if backend.Mode == "tcp" {
+		reject := &models.TCPRequestRule{Type: models.TCPRequestRuleTypeContent, Action: models.TCPRequestRuleActionReject}
+		backend.TCPRequestRuleList = append(models.TCPRequestRules{reject}, backend.TCPRequestRuleList...)
+		return
+	}
+	deny := &models.HTTPRequestRule{Type: models.HTTPRequestRuleTypeDeny, DenyStatus: utils.Ptr(int64(503))}
+	backend.HTTPRequestRuleList = append(models.HTTPRequestRules{deny}, backend.HTTPRequestRuleList...)
 }
 
 func isServersToEdit(oldBackend models.Backend, newBackend models.Backend) bool {

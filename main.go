@@ -125,6 +125,7 @@ func main() {
 	logger.ShowFilename(true)
 
 	annotations.DisableConfigSnippets(osArgs.DisableConfigSnippets)
+	annotations.DenyRejectedCustomAnnotations(osArgs.CustomAnnotationsRejection == "deny", osArgs.EnableCustomAnnotationsOnIngress)
 
 	// backwards compatibility with 1.7
 	if osArgs.PprofEnabled && osArgs.ControllerPort == 0 {

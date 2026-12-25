@@ -121,6 +121,7 @@ func (i *Ingress) handlePath(k store.K8s, h haproxy.HAProxy, host string, path *
 	// than by the last is what keeps an established backend from being taken over, and
 	// reconfigured and reloaded, by an ingress created afterwards.
 	if owner, owned := k.BackendsProcessed[backendName]; !owned {
+		svc.SetSharedWith(i.sharingIngresses(k, path, backendName))
 		if err = svc.HandleBackend(k, h, a); err != nil {
 			return false, err
 		}
@@ -151,6 +152,42 @@ func (i *Ingress) handlePath(k store.K8s, h haproxy.HAProxy, host string, path *
 		err = route.AddCustomRoute(ingRoute, routeACLAnn, h)
 	}
 	return err == nil, err
+}
+
+// sharingIngresses returns the other ingresses of this controller that reach the same backend.
+func (i *Ingress) sharingIngresses(k store.K8s, path *store.IngressPath, backendName string) (sharing []*store.Ingress) {
+	candidates := k.IngressesByService[path.SvcNamespace+"/"+path.SvcName]
+	if candidates == nil {
+		return nil
+	}
+	for _, other := range candidates.Items() {
+		if (other.Namespace == i.resource.Namespace && other.Name == i.resource.Name) ||
+			!New(other, i.controllerClass, i.allowEmptyClass, i.annotations).Supported(k) {
+			continue
+		}
+		if reachesBackend(k, other, path, backendName) {
+			sharing = append(sharing, other)
+		}
+	}
+	return sharing
+}
+
+func reachesBackend(k store.K8s, ingress *store.Ingress, path *store.IngressPath, backendName string) bool {
+	for _, rule := range ingress.Rules {
+		for _, otherPath := range rule.Paths {
+			if otherPath.SvcNamespace != path.SvcNamespace || otherPath.SvcName != path.SvcName {
+				continue
+			}
+			svc, err := service.New(k, otherPath, nil, false, ingress, ingress.Annotations, k.ConfigMaps.Main.Annotations)
+			if err != nil {
+				continue
+			}
+			if name, err := svc.GetBackendName(); err == nil && name == backendName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // backendModeConflict is logged when an ingress cannot be served through the backend it

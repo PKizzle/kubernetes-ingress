@@ -67,6 +67,7 @@ Image can be run with arguments:
 | [`--enable-custom-annotations-on-ingress`](#--enable-custom-annotations-on-ingress) |  |
 | [`--experimental`](#--experimental) |  |
 | [`--custom-validation-rules`](#--custom-validation-rules) |  |
+| [`--custom-annotations-rejection`](#--custom-annotations-rejection) | `ignore` |
 
 
 ### `--configmap`
@@ -1261,6 +1262,34 @@ Example:
 
 ```yaml
 --custom-validation-rules=haproxy-controller/example-validationrules
+```
+
+Related documentation:
+
+- [annotations-custom.md](./annotations-custom.md)
+
+<p align='right'><a href='#haproxy-kubernetes-ingress-controller'>:arrow_up_small: back to top</a></p>
+
+***
+
+### `--custom-annotations-rejection`
+
+  What the controller does with a custom annotation that cannot be applied, for example because
+its rule does not exist, its value is not valid or the ValidationRules resource is not loaded.
+With ignore, the backend runs without it.
+With deny, the backend answers every request with a 503 until the annotation is fixed or removed;
+use it when an annotation protects an application.
+The annotation is then also reported in the log and in the rejected custom annotation gauge.
+
+Possible values:
+
+- ignore `default`
+- deny
+
+Example:
+
+```yaml
+--custom-annotations-rejection=deny
 ```
 
 Related documentation:

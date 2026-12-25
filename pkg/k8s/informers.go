@@ -613,6 +613,8 @@ func (k k8s) addIngressClassHandlers(eventChan chan k8ssync.SyncDataEvent, infor
 }
 
 func (k k8s) addIngressHandlers(eventChan chan k8ssync.SyncDataEvent, informer cache.SharedIndexInformer, osArgs utils.OSArgs) {
+	// To block on an annotation that is not allowed here, it has to be known.
+	keepCustomAnnotations := osArgs.EnableCustomAnnotationsOnIngress || osArgs.CustomAnnotationsRejection == "deny"
 	errW := informer.SetWatchErrorHandler(func(r *cache.Reflector, err error) {
 		go logger.Debug("Ingress informer error: %s", err)
 	})
@@ -620,7 +622,7 @@ func (k k8s) addIngressHandlers(eventChan chan k8ssync.SyncDataEvent, informer c
 	_, err := informer.AddEventHandler(
 		cache.ResourceEventHandlerFuncs{
 			AddFunc: func(obj interface{}) {
-				item, err := store.ConvertToIngress(obj, osArgs.EnableCustomAnnotationsOnIngress)
+				item, err := store.ConvertToIngress(obj, keepCustomAnnotations)
 				if err != nil {
 					logger.Errorf("%s: Invalid data from k8s api, %s", k8ssync.INGRESS, obj)
 					return
@@ -632,7 +634,7 @@ func (k k8s) addIngressHandlers(eventChan chan k8ssync.SyncDataEvent, informer c
 				eventChan <- ToSyncDataEvent(item, item, uid, resourceVersion)
 			},
 			DeleteFunc: func(obj interface{}) {
-				item, err := store.ConvertToIngress(obj, osArgs.EnableCustomAnnotationsOnIngress)
+				item, err := store.ConvertToIngress(obj, keepCustomAnnotations)
 				if err != nil {
 					logger.Errorf("%s: Invalid data from k8s api, %s", k8ssync.INGRESS, obj)
 					return
@@ -644,7 +646,7 @@ func (k k8s) addIngressHandlers(eventChan chan k8ssync.SyncDataEvent, informer c
 				eventChan <- ToSyncDataEvent(item, item, uid, resourceVersion)
 			},
 			UpdateFunc: func(oldObj, newObj interface{}) {
-				item, err := store.ConvertToIngress(newObj, osArgs.EnableCustomAnnotationsOnIngress)
+				item, err := store.ConvertToIngress(newObj, keepCustomAnnotations)
 				if err != nil {
 					logger.Errorf("%s: Invalid data from k8s api, %s", k8ssync.INGRESS, oldObj)
 					return
