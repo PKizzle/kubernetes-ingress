@@ -455,6 +455,10 @@ func processConfigSnippetFrontendCustom(frontend, origin string, data []string, 
 	}
 
 	updated := deep.Equal(currentCfgData.value, data)
+	// The position in the section can change while the text stays the same.
+	if currentCfgData.orderPriority != orderPriority {
+		updated = append(updated, fmt.Sprintf("%s order: %d != %d", origin, currentCfgData.orderPriority, orderPriority))
+	}
 	// Something changed from possibly existing configsnippet value ?
 	// If new configsnippet this would generate a difference between empty and something.
 	if len(updated) != 0 {
@@ -492,6 +496,10 @@ func processConfigSnippet(backend, origin string, data []string, orderPriority i
 	}
 
 	updated := deep.Equal(currentCfgData.value, data)
+	// The position in the section can change while the text stays the same.
+	if currentCfgData.orderPriority != orderPriority {
+		updated = append(updated, fmt.Sprintf("%s order: %d != %d", origin, currentCfgData.orderPriority, orderPriority))
+	}
 	// Something changed from possibly existing configsnippet value ?
 	// If new configsnippet this would generate a difference between empty and something.
 	if len(updated) != 0 {
