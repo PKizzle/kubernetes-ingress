@@ -103,7 +103,7 @@ func (suite *TCPSuiteFull) Test_CRD_TCP_Full() {
 		// TCP Request
 		tcpRequests := []types.TCPType{
 			&tcptypes.InspectDelay{
-				Timeout: "5000",
+				Timeout: "5000ms",
 			},
 			&tcptypes.Content{
 				Action: &actions.Accept{

@@ -192,7 +192,7 @@ func (suite *GlobalSuite) Test_CR_Global() {
 		// suite.checkGlobalParam(p, "ssl-mode-async", &types.SslModeAsync{})
 		suite.checkGlobalParam(p, "ssl-server-verify", &types.StringC{Value: "none"})
 		suite.checkGlobalParam(p, "stats maxconn", &types.Int64C{Value: 10008})
-		suite.checkGlobalParam(p, "stats timeout", &types.StringC{Value: "6000"})
+		suite.checkGlobalParam(p, "stats timeout", &types.StringC{Value: "6000ms"})
 
 		suite.checkGlobalParam(p, "tune.buffers.reserve", &types.Int64C{Value: 3})
 		suite.checkGlobalParam(p, "tune.http.maxhdr", &types.Int64C{Value: 100})

@@ -212,7 +212,7 @@ func (suite *TCPSuiteBackendSwitchingRule) Test_CRD_TCP_BackendSwitchingRule_Wit
 		// TCP Request
 		tcpRequests := []types.TCPType{
 			&tcptypes.InspectDelay{
-				Timeout: "5000",
+				Timeout: "5000ms",
 			},
 			&tcptypes.Content{
 				Action: &actions.Accept{
