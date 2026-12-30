@@ -317,6 +317,8 @@ func New(transactionDir, configFile, programPath, runtimeSocket string) (client 
 		cfgoptions.UseModelsValidation,
 		cfgoptions.UseMd5Hash,
 		cfgoptions.TransactionsDir(transactionDir),
+		// Models hold milliseconds, but HAProxy reads some options without a unit as seconds.
+		cfgoptions.PreferredTimeSuffix("ms"),
 	)
 	if err != nil {
 		return nil, err

@@ -18,6 +18,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/haproxytech/client-native/v6/models"
 	"github.com/jessevdk/go-flags"
 	"github.com/stretchr/testify/require"
 
@@ -93,6 +94,40 @@ func TestGlobalCfgDefaultPathIsOrigin(t *testing.T) {
 	require.Contains(t, string(cfg),
 		"default-path origin "+c.haproxy.Env.CfgDir,
 		"the generated configuration must resolve relative paths from its own directory")
+}
+
+// TestTimesFromCRConverge covers the options client-native reads in seconds when they carry
+// no unit: written without one, they came back 1000 times larger and every sync reloaded.
+func TestTimesFromCRConverge(t *testing.T) {
+	c := buildGlobalTestController(t)
+	crs := c.store.GetNamespace("ns").CRs
+	crs.Global["times"] = &models.Global{GlobalBase: models.GlobalBase{
+		TuneSslOptions: &models.TuneSslOptions{Lifetime: new(int64(600000))},
+	}}
+	crs.Defaults["times"] = &models.Defaults{DefaultsBase: models.DefaultsBase{
+		ClitcpkaIdle:  new(int64(30000)),
+		ClitcpkaIntvl: new(int64(10000)),
+		SrvtcpkaIdle:  new(int64(30000)),
+		SrvtcpkaIntvl: new(int64(10000)),
+	}}
+	c.store.ConfigMaps.Main.Annotations = map[string]string{"cr-global": "ns/times", "cr-defaults": "ns/times"}
+
+	sync := func() {
+		instance.Reset()
+		require.NoError(t, c.haproxy.APIStartTransaction())
+		c.globalCfg()
+		c.defaultsCfg()
+		require.NoError(t, c.haproxy.APICommitTransaction())
+		c.haproxy.APIDisposeTransaction()
+	}
+	sync()
+	cfg, err := os.ReadFile(c.haproxy.Env.MainCFGFile)
+	require.NoError(t, err)
+	require.Contains(t, string(cfg), "tune.ssl.lifetime 600000ms")
+	require.Contains(t, string(cfg), "clitcpka-idle 30000ms")
+
+	sync()
+	require.False(t, instance.NeedReload(), "a sync without changes must not request a reload")
 }
 
 func buildGlobalTestController(t *testing.T) *HAProxyController {
