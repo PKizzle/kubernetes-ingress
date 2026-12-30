@@ -240,11 +240,10 @@ func GetHAProxyMapCount(mapName string) (count int, err error) {
 			r := regexp.MustCompile("entry_cnt=[0-9]*")
 			match := r.FindString(line)
 			nbr := strings.Split(match, "=")[1]
-			count, err = strconv.Atoi(nbr)
-			break
+			return strconv.Atoi(nbr)
 		}
 	}
-	return count, err
+	return 0, fmt.Errorf("map %s not found in runtime answer: %s", mapName, result)
 }
 
 func GetRuntimeUpServersCount(backend string) (count int, err error) {

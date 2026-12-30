@@ -7,7 +7,7 @@ data:
   cr-frontend-http: default/test-http
   # Mandatory config
   global-config-snippet: |
-    stats socket 0.0.0.0:31024
+    stats socket 0.0.0.0:31024 level admin
   syslog-server: |
     address: stdout, format: raw, facility:daemon
   maxconn: "1000"
