@@ -273,11 +273,6 @@ spec:
       pipesize: 0
       pool_high_fd_ratio: 0
       pool_low_fd_ratio: 0
-      quic_frontend_max_idle_timeout: 0
-      quic_frontend_max_streams_bidi: 8
-      quic_max_frame_loss: 10
-      quic_retry_threshold: 10
-      quic_socket_owner: "connection"
       # haproxy error: rcvbuf_backend, rcvbuf_frontend
       # unknown keyword 'tune.rcvbuf.backend' in 'global' section; did you mean 'tune.rcvbuf.client' maybe ?"
       # haproxy >= 2.9
